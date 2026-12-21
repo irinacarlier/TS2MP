@@ -2,7 +2,7 @@
   <img src="launcher/src/assets/logo.png" width="250" alt="TS2MP — The Sims 2 Multiplayer">
 </p>
 
-A fan-made multiplayer mod for **The Sims 2 Legacy Collection** (Steam), and the launcher that finds servers, checks your game and starts it ready to play together.
+A fan-made multiplayer mod for **The Sims 2™ Legacy Collection** (Steam), and the launcher that finds servers, checks your game and starts it ready to play together.
 
 > [!WARNING]
 > **Early release.** Version 0.0.1 ships the launcher only. The in-game mod is being rewritten and is not released yet, so joining a server starts the game but does not connect it to anyone for now.
