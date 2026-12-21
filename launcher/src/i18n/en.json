@@ -31,7 +31,6 @@
   "servers.emptyHint": "Try direct connect with the server's address.",
   "direct.label": "Direct connect",
   "direct.placeholder": "IP:port",
-  "direct.connect": "Connect",
   "direct.noReply": "No reply from {host}.",
   "join.title": "Join {name}?",
   "join.body.one": "This server does not accept 1 of your packs. It will be turned off during the game and turned back on when you quit.",

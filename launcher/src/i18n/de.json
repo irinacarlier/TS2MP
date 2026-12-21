@@ -31,7 +31,6 @@
   "servers.emptyHint": "Versuch es mit der Direktverbindung und der Adresse des Servers.",
   "direct.label": "Direktverbindung",
   "direct.placeholder": "IP:Port",
-  "direct.connect": "Verbinden",
   "direct.noReply": "Keine Antwort von {host}.",
   "join.title": "{name} beitreten?",
   "join.body.one": "Dieser Server erlaubt 1 deiner Packs nicht. Es wird während des Spiels deaktiviert und beim Beenden wieder aktiviert.",

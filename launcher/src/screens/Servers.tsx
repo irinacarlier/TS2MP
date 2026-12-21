@@ -3,11 +3,11 @@ import type { Me } from "../compat";
 import type { PackDto, ServerInfo } from "../api";
 import { arrange, type Row, type Sort, type SortKey } from "../list";
 import { t } from "../i18n";
-import { InfoIcon, JoinIcon, LockIcon, PlugIcon, RefreshIcon, SearchIcon, SortIcon, StarIcon } from "../icons";
+import { InfoIcon, JoinIcon, LockIcon, RefreshIcon, SearchIcon, SortIcon, StarIcon } from "../icons";
 import { PackIcon } from "../components/PackIcon";
 import { packState, type PackState } from "../packState";
 
-const COLUMNS = "minmax(0,1fr) 128px 66px 60px 60px 56px 140px";
+const COLUMNS = "minmax(0,1fr) 128px 66px 60px 60px 56px 24px";
 
 export function Servers(props: {
   servers: ServerInfo[];
@@ -34,12 +34,31 @@ export function Servers(props: {
     setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: key === "ping" ? "asc" : "desc" }));
   const ariaSort = (key: SortKey) => (sort.key === key ? (sort.dir === "asc" ? "ascending" : "descending") : "none");
 
+  const [selected, setSelected] = useState<string | null>(null);
+  const busy = connecting || props.active !== null;
+
+  const select = (addr: string) => {
+    setSelected(addr);
+    setHost(addr);
+  };
+
+  const join = (row: Row) => {
+    select(row.server.addr);
+    if (!busy) props.onJoin(row);
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!host.trim() || connecting) return;
+    const target = host.trim();
+    if (!target || busy) return;
+    const picked = target === selected ? rows.find((r) => r.server.addr === selected) : undefined;
+    if (picked) {
+      props.onJoin(picked);
+      return;
+    }
     setConnecting(true);
     try {
-      await props.onDirect(host.trim());
+      await props.onDirect(target);
     } finally {
       setConnecting(false);
     }
@@ -117,7 +136,7 @@ export function Servers(props: {
               </div>
             )}
             {rows.map((row) => (
-              <ServerRow key={row.server.addr} row={row} packs={props.packs} me={props.me} launching={props.active === row.server.addr} onToggleFavorite={props.onToggleFavorite} onJoin={props.onJoin} />
+              <ServerRow key={row.server.addr} row={row} packs={props.packs} selected={selected === row.server.addr} onSelect={select} onToggleFavorite={props.onToggleFavorite} onJoin={join} />
             ))}
           </div>
         </div>
@@ -125,16 +144,23 @@ export function Servers(props: {
 
       <form onSubmit={submit} style={{ flex: "none", display: "flex", alignItems: "center", gap: 12 }}>
         <label htmlFor="direct" className="label" style={{ whiteSpace: "nowrap" }}>{t("direct.label")}</label>
-        <input id="direct" className="field" list="recent-hosts" autoComplete="off" value={host} onChange={(e) => setHost(e.target.value)} placeholder={t("direct.placeholder")} style={{ flex: 1, minWidth: 0, fontSize: 16 }} />
+        <input id="direct" className="field" list="recent-hosts" autoComplete="off" value={host} onChange={(e) => { setHost(e.target.value); if (e.target.value.trim() !== selected) setSelected(null); }} placeholder={t("direct.placeholder")} style={{ flex: 1, minWidth: 0, fontSize: 16 }} />
         <datalist id="recent-hosts">
           {props.recentHosts.map((h) => (
             <option key={h} value={h} />
           ))}
         </datalist>
-        <button type="submit" className="btn" style={{ minHeight: 44 }} disabled={connecting || !host.trim()}>
-          <PlugIcon />
-          {t("direct.connect")}
-        </button>
+        {busy ? (
+          <button type="button" className="btn busy" aria-disabled="true" style={joinStyle}>
+            <span className="spinner" aria-hidden="true" />
+            {t("servers.launching")}
+          </button>
+        ) : (
+          <button type="submit" className="btn" style={joinStyle} disabled={!host.trim()}>
+            <JoinIcon />
+            {t("servers.join")}
+          </button>
+        )}
       </form>
     </>
   );
@@ -151,17 +177,33 @@ const PACK_STYLE: Record<PackState, CSSProperties> = {
 function ServerRow(props: {
   row: Row;
   packs: PackDto[];
-  me: Me;
-  launching: boolean;
+  selected: boolean;
+  onSelect: (addr: string) => void;
   onToggleFavorite: (addr: string) => void;
   onJoin: (row: Row) => void;
 }) {
   const { server: s, kind, favorite } = props.row;
   const starLabel = favorite ? t("servers.favRemove") : t("servers.favAdd");
   return (
-    <div className="row" role="row" style={{ display: "grid", gridTemplateColumns: COLUMNS, gap: 10, alignItems: "center", height: 76, boxSizing: "border-box", padding: "0 8px", borderBottom: "1px solid #E3ECF6", fontSize: 15, fontWeight: 600 }}>
+    <div
+      className="row"
+      role="row"
+      tabIndex={0}
+      aria-selected={props.selected}
+      onClick={() => props.onSelect(s.addr)}
+      onDoubleClick={() => props.onJoin(props.row)}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter") props.onJoin(props.row);
+        else if (e.key === " ") {
+          e.preventDefault();
+          props.onSelect(s.addr);
+        }
+      }}
+      style={{ display: "grid", gridTemplateColumns: COLUMNS, gap: 10, alignItems: "center", height: 76, boxSizing: "border-box", padding: "0 8px", borderBottom: "1px solid #E3ECF6", fontSize: 15, fontWeight: 600, cursor: "pointer" }}
+    >
       <div role="cell" style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-        <button type="button" className="star" aria-pressed={favorite} aria-label={starLabel} title={starLabel} style={{ color: favorite ? "#1F7A2A" : "#6F86A8" }} onClick={() => props.onToggleFavorite(s.addr)}>
+        <button type="button" className="star" aria-pressed={favorite} aria-label={starLabel} title={starLabel} style={{ color: favorite ? "#1F7A2A" : "#6F86A8" }} onClick={(e) => { e.stopPropagation(); props.onToggleFavorite(s.addr); }} onDoubleClick={(e) => e.stopPropagation()}>
           <StarIcon fill={favorite ? "#4CC552" : "none"} />
         </button>
         <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
@@ -179,22 +221,11 @@ function ServerRow(props: {
       <span role="cell" style={{ textAlign: "center", }}>{s.game_version}</span>
       <span role="cell" style={{ textAlign: "center", }}>{s.mod_version}</span>
       <span role="cell" style={{ textAlign: "center", fontWeight: 500, color: "#4A6185" }}>{s.ping_ms} ms</span>
-      <div role="cell" style={{ display: "flex", justifyContent: "flex-end" }}>
-        {props.launching ? (
-          <button type="button" className="btn busy" aria-disabled="true" style={joinStyle}>
-            <span className="spinner" aria-hidden="true" />
-            {t("servers.launching")}
-          </button>
-        ) : kind === "ok" ? (
-          <button type="button" className="btn" style={joinStyle} onClick={() => props.onJoin(props.row)}>
-            <JoinIcon />
-            {t("servers.join")}
-          </button>
-        ) : (
-<button type="button" className="btn locked" aria-disabled="true" style={joinStyle} onClick={() => props.onJoin(props.row)}>
+      <div role="cell" style={{ display: "flex", justifyContent: "center", color: "#6F86A8" }}>
+        {kind !== "ok" && (
+          <span role="img" aria-label={t("servers.incompatible")} style={{ display: "grid" }}>
             <LockIcon />
-            {t("servers.incompatible")}
-          </button>
+          </span>
         )}
       </div>
     </div>

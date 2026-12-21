@@ -31,7 +31,6 @@
   "servers.emptyHint": "Prueba la conexión directa con la dirección del servidor.",
   "direct.label": "Conexión directa",
   "direct.placeholder": "IP:puerto",
-  "direct.connect": "Conectar",
   "direct.noReply": "{host} no responde.",
   "join.title": "¿Unirse a {name}?",
   "join.body.one": "Este servidor no acepta 1 de tus packs. Se desactivará durante la partida y se volverá a activar al salir.",
