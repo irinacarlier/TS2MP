@@ -25,13 +25,14 @@ To be offered pre-release versions, start the launcher with `-prerelease`, for e
 
 ## Planned features
 
-This is where the mod is heading. Nothing below is in the game yet, and the list may change with your feedback.
+Where the mod is heading. Ticked items already work; the list may change with your feedback.
 
-- **One shared neighborhood.** Every player on a server plays in the same neighborhood, each with their own households, at the same time.
-- **Lot ownership.** You claim a lot by playing it. Other players cannot enter or change it until you release it, even while you are offline. Apartment units are owned one by one.
-- **Your saves stay safe.** Online play uses its own copy of the neighborhood, sent by the server. Your offline game and saves are never touched.
-- **Dedicated server.** A separate program hosts the neighborhood. Find servers on your local network or join one by address, with a public server list later.
-- **Same game for everyone.** Game version, mod version and expansion packs are checked before you join, so everyone plays with the same content.
+- [x] **Same game for everyone.** The launcher checks the game version, the mod version and the expansion packs before you join, so everyone plays with the same content.
+- [ ] **One shared neighborhood.** Every player on a server plays in the same neighborhood, each with their own households, at the same time.
+- [ ] **Lot ownership.** You claim a lot by playing it. Other players cannot enter or change it until you release it, even while you are offline. Apartment units are owned one by one.
+- [ ] **Your saves stay safe.** Online play uses its own copy of the neighborhood, sent by the server. Your offline game and saves are never touched.
+- [ ] **Dedicated server.** A separate program hosts the neighborhood. Find servers on your local network or join one by address.
+- [ ] **Public server list**, to find servers outside your local network.
 
 Not planned for now: two players on the same lot at the same time.
 
