@@ -11,7 +11,7 @@ A fan-made multiplayer mod for **The Sims 2 Legacy Collection** (Steam), and the
 
 Get the latest installer from the [Releases page](https://github.com/irinacarlier/TS2MP/releases) and run it. It installs for your Windows account only, no administrator rights needed, and adds a "The Sims 2™ Multiplayer" shortcut to the desktop and Start menu.
 
-**Requirements:** Windows 10 or 11, The Sims 2 Legacy Collection installed through Steam.
+**Requirements:** Windows 10 or 11, The Sims 2™ Legacy Collection installed through Steam.
 
 ## What the launcher does
 
