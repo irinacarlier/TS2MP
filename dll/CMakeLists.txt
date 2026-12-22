@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(TS2MP LANGUAGES CXX)
+project(TS2MP LANGUAGES C CXX)
 
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
     message(FATAL_ERROR "The game is 32-bit: configure with the x86 preset (-A Win32).")
@@ -17,10 +17,13 @@ add_compile_definitions(_WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN NOMINMAX UNICODE
 
 configure_file(src/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/version.rc @ONLY)
 
+add_library(monocypher STATIC third_party/monocypher/monocypher.c third_party/monocypher/monocypher-ed25519.c)
+target_compile_options(monocypher PRIVATE /W3 /WX- /wd4244)
+
 file(GLOB CORE_SOURCES CONFIGURE_DEPENDS src/core/*.cpp src/net/*.cpp)
 add_library(ts2mp_core STATIC ${CORE_SOURCES})
 target_include_directories(ts2mp_core PUBLIC src third_party)
-target_link_libraries(ts2mp_core PUBLIC ws2_32 bcrypt version shell32 ole32)
+target_link_libraries(ts2mp_core PUBLIC monocypher ws2_32 bcrypt version shell32 ole32)
 
 file(GLOB GAME_SOURCES CONFIGURE_DEPENDS src/game/*.cpp)
 add_library(TSAutomation SHARED ${GAME_SOURCES} src/TSAutomation.def src/resources.rc ${CMAKE_CURRENT_BINARY_DIR}/version.rc)
