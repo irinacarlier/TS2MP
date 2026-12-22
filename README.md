@@ -5,7 +5,7 @@
 A fan-made multiplayer mod for **The Sims 2™ Legacy Collection** (Steam), and the launcher that finds servers, checks your game and starts it ready to play together.
 
 > [!WARNING]
-> **Early release.** Version 0.0.4 adds the dedicated server and a public server list. The server hands out its neighborhoods to the players, and the in-game mod downloads them while the game loads. What players do in the game is not kept yet.
+> **Early release.** Version 0.1.0 adds server passwords and bans. The dedicated server hands out its neighborhoods to the players, and the in-game mod downloads them while the game loads. What players do in the game is not kept yet.
 
 ## Download
 
@@ -16,6 +16,7 @@ Get the latest installer from the [Releases page](https://github.com/irinacarlie
 ## What the launcher does
 
 - **Finds servers** on your local network and on the internet, in one list: servers that chose to appear in the public list are marked with a globe. You can also join a server directly by its `IP:port`. It remembers the last addresses you used.
+- **Asks for the password** of servers marked with a key, and can remember it for next time.
 - **Checks compatibility** with each server: game version, mod version and the expansion packs the server accepts. If a server refuses some of your packs, they are turned off for that session only. Your game files are never changed.
 - **Starts the game** with the right packs and hides itself while you play. It comes back when you quit the game.
 - **Keeps the mod up to date** from this repository's releases. Every download is checked against its SHA-256 checksum before it is installed, and the mod is never replaced while the game is running.
@@ -29,7 +30,8 @@ The launcher installs the mod in the game folder and keeps it up to date. It onl
 
 - **Downloads the server's neighborhood** while the game loads, into a separate copy. Only the files that changed since your last visit are downloaded, and each one is checked against its SHA-256 checksum.
 - **Leaves your own game alone.** While you play online, the game reads and saves that copy, never your own neighborhoods.
-- **Explains a refusal.** If the server turns you down (different packs or mod version, removed by an administrator, connection lost), a message in the game's language says why, then the game closes.
+- **Identifies your PC** to servers with a key it creates on first use (`%APPDATA%\TS2MP\identity.key`), so a server can ban a player whatever nickname they pick. Servers only ever see the public part of that key.
+- **Explains a refusal.** If the server turns you down (different packs or mod version, wrong password, banned, removed by an administrator, connection lost), a message in the game's language says why, then the game closes.
 
 ## Host a server
 
