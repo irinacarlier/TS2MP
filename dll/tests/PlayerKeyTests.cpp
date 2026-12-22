@@ -2,6 +2,7 @@
 #include "TestUtil.h"
 #include "core/Hex.h"
 #include "core/PlayerKey.h"
+#include <windows.h>
 
 using namespace ts2mp;
 
@@ -28,6 +29,8 @@ TEST_CASE("an invalid player key file is replaced by a new key")
         auto key = LoadOrCreatePlayerKey(file);
         REQUIRE(key.has_value());
         CHECK(test::ReadFile(file).size() == 65);
+        CHECK(test::ReadFile(dir.Path() / "identity.key.bad") == bad);
+        std::filesystem::remove(file);
     }
 }
 
@@ -50,4 +53,38 @@ TEST_CASE("two new player keys differ")
     REQUIRE(ka.has_value());
     REQUIRE(kb.has_value());
     CHECK(*ka != *kb);
+}
+
+TEST_CASE("a key file saved with a UTF-8 BOM is accepted")
+{
+    test::TempDir dir;
+    auto file = dir.Path() / "identity.key";
+    std::string hex(64, 'b');
+    test::WriteFile(file, "\xEF\xBB\xBF" + hex + "\n");
+    auto key = LoadOrCreatePlayerKey(file);
+    REQUIRE(key.has_value());
+    CHECK(ToHex(key->data(), key->size()) == hex);
+}
+
+TEST_CASE("a key file that exists but cannot be read is never replaced")
+{
+    test::TempDir dir;
+    auto file = dir.Path() / "identity.key";
+    std::string content = std::string(64, 'c') + "\n";
+    test::WriteFile(file, content);
+    HANDLE lock = CreateFileW(file.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    REQUIRE(lock != INVALID_HANDLE_VALUE);
+    CHECK_FALSE(LoadOrCreatePlayerKey(file).has_value());
+    CloseHandle(lock);
+    CHECK(test::ReadFile(file) == content);
+    CHECK_FALSE(std::filesystem::exists(dir.Path() / "identity.key.bad"));
+}
+
+TEST_CASE("no temporary file is left behind")
+{
+    test::TempDir dir;
+    REQUIRE(LoadOrCreatePlayerKey(dir.Path() / "identity.key").has_value());
+    size_t count = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(dir.Path())) count += entry.is_regular_file();
+    CHECK(count == 1);
 }

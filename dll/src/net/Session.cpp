@@ -114,7 +114,7 @@ namespace ts2mp {
         std::unique_ptr<FileReceiver> receiver;
         SessionEvent progress{SessionState::Downloading};
         std::vector<CacheEntry> keptCache;
-        bool manifestSeen = false, challengeSeen = false;
+        bool manifestSeen = false, challengeSeen = false, welcomed = false;
 
         auto finishDownload = [&]() {
             std::vector<CacheEntry> cache = keptCache;
@@ -207,6 +207,7 @@ namespace ts2mp {
                     e.kickText = kick->text;
                     Emit(e);
                 } else if (auto* welcome = std::get_if<Welcome>(&*message)) {
+                    welcomed = true;
                     log::Write("session: welcome from '%s'", welcome->serverName.c_str());
                 } else if (auto* manifest = std::get_if<Manifest>(&*message)) {
                     if (manifestSeen) {
@@ -218,8 +219,8 @@ namespace ts2mp {
                 } else if (auto* error = std::get_if<FileError>(&*message)) {
                     fail(SessionState::SyncFailed, "server could not send file " + std::to_string(error->id) + ": " + error->reason);
                 } else if (auto* challenge = std::get_if<Challenge>(&*message)) {
-                    if (challengeSeen) {
-                        log::Write("session: second challenge ignored");
+                    if (challengeSeen || welcomed || manifestSeen) {
+                        log::Write("session: late or second challenge ignored");
                         continue;
                     }
                     challengeSeen = true;

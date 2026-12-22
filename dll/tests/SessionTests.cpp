@@ -335,9 +335,13 @@ TEST_CASE("a second challenge gets no second proof")
         std::string challenge = json{{"type", "challenge"}, {"nonce", std::string(64, 'a')}}.dump();
         c.SendJson(challenge);
         c.SendJson(challenge);
-        for (int i = 0; i < 3; ++i) {
-            auto m = c.ReadJson(400);
-            if (m && json::parse(*m)["type"] == "proof") ++proofs;
+        DWORD start = GetTickCount();
+        while (GetTickCount() - start < 500) {
+            auto m = c.ReadJson(100);
+            if (!m) continue;
+            json doc = json::parse(*m);
+            if (doc["type"] == "proof") ++proofs;
+            if (doc["type"] == "ping") c.SendJson(R"({"type":"pong"})");
         }
         c.SendJson(R"({"type":"kick","reason":"admin"})");
     });
@@ -345,4 +349,28 @@ TEST_CASE("a second challenge gets no second proof")
     session.Start();
     CHECK(WaitFinal(session).state == SessionState::Kicked);
     CHECK(proofs == 1);
+}
+
+TEST_CASE("a challenge after welcome gets no proof")
+{
+    test::TempDir dir;
+    std::atomic<int> proofs{0};
+    test::TestServer server([&](test::TestConnection& c) {
+        if (!c.ReadJson()) return;
+        c.SendJson(R"({"type":"welcome","server_name":"Test"})");
+        c.SendJson(json{{"type", "challenge"}, {"nonce", std::string(64, 'a')}}.dump());
+        DWORD start = GetTickCount();
+        while (GetTickCount() - start < 500) {
+            auto m = c.ReadJson(100);
+            if (!m) continue;
+            json doc = json::parse(*m);
+            if (doc["type"] == "proof") ++proofs;
+            if (doc["type"] == "ping") c.SendJson(R"({"type":"pong"})");
+        }
+        c.SendJson(R"({"type":"kick","reason":"admin"})");
+    });
+    Session session(Config(server.Port(), dir.Path()), nullptr);
+    session.Start();
+    CHECK(WaitFinal(session).state == SessionState::Kicked);
+    CHECK(proofs == 0);
 }
