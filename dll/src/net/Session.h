@@ -1,4 +1,5 @@
 #pragma once
+#include "core/Ed25519.h"
 #include "core/Handoff.h"
 #include "core/Protocol.h"
 #include <atomic>
@@ -22,6 +23,7 @@ namespace ts2mp {
     struct SessionConfig {
         Endpoint server;
         Hello hello;
+        ed25519::Seed playerKey{};
         std::filesystem::path serverDir;
         uint32_t connectTimeoutMs = 10000, pingIdleMs = 5000, silenceMs = 20000;
     };

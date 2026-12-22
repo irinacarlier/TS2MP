@@ -1,4 +1,5 @@
 #include "core/Protocol.h"
+#include "core/Hex.h"
 #include "nlohmann/json.hpp"
 
 using nlohmann::json;
@@ -27,7 +28,8 @@ namespace ts2mp {
     {
         return json{{"type", "hello"},          {"protocol", h.protocol},       {"nickname", h.nickname},
                     {"mod_version", h.modVersion}, {"mod_sha256", h.modSha256}, {"game_version", h.gameVersion},
-                    {"packs", h.packs},          {"launcher_version", h.launcherVersion}}
+                    {"packs", h.packs},          {"launcher_version", h.launcherVersion}, {"key", h.key},
+                    {"password", h.password}}
             .dump();
     }
 
@@ -36,6 +38,11 @@ namespace ts2mp {
         json files = json::array();
         for (const auto& item : items) files.push_back({{"id", item.id}, {"path", item.path}});
         return json{{"type", "get"}, {"files", files}}.dump();
+    }
+
+    std::string EncodeProof(const std::string& signatureHex)
+    {
+        return json{{"type", "proof"}, {"signature", signatureHex}}.dump();
     }
 
     std::string EncodeSimple(std::string_view type)
@@ -78,6 +85,15 @@ namespace ts2mp {
             uint64_t id = 0;
             if (!GetUnsigned(doc, "id", id) || id > UINT32_MAX || !GetString(doc, "reason", m.reason, false)) return std::nullopt;
             m.id = static_cast<uint32_t>(id);
+            return m;
+        }
+        if (type == "challenge") {
+            std::string hex;
+            if (!GetString(doc, "nonce", hex, true)) return std::nullopt;
+            auto bytes = FromHex(hex);
+            Challenge m;
+            if (!bytes || bytes->size() != m.nonce.size()) return std::nullopt;
+            std::copy(bytes->begin(), bytes->end(), m.nonce.begin());
             return m;
         }
         if (type == "ping") return Ping{};

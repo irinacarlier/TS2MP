@@ -1,7 +1,11 @@
 #include "doctest/doctest.h"
 #include "TestServer.h"
 #include "TestUtil.h"
+#include "core/Hex.h"
 #include "core/Sha256.h"
+extern "C" {
+#include "monocypher/monocypher-ed25519.h"
+}
 #include "net/Session.h"
 #include "nlohmann/json.hpp"
 #include <atomic>
@@ -40,6 +44,7 @@ namespace {
         config.hello.gameVersion = "1.18.0";
         config.hello.launcherVersion = "0.0.1";
         config.hello.packs = {1, 4, 17};
+        config.playerKey.fill(7);
         config.serverDir = dir;
         config.connectTimeoutMs = 2000;
         config.pingIdleMs = 100;
@@ -282,4 +287,62 @@ TEST_CASE("the connection is closed as soon as the session fails")
     Sleep(1500);
     CHECK(closed);
     CHECK(closedAfter.load() < 1000);
+}
+
+TEST_CASE("session answers the challenge with a proof signed by the player key")
+{
+    test::TempDir dir;
+    json hello, proof;
+    std::vector<uint8_t> nonce(32);
+    for (size_t i = 0; i < nonce.size(); ++i) nonce[i] = static_cast<uint8_t>(i * 7 + 1);
+    test::TestServer server([&](test::TestConnection& c) {
+        auto h = c.ReadJson();
+        if (!h) return;
+        hello = json::parse(*h);
+        c.SendJson(json{{"type", "challenge"}, {"nonce", ToHex(nonce.data(), nonce.size())}}.dump());
+        auto p = c.ReadJson();
+        if (!p) return;
+        proof = json::parse(*p);
+        c.SendJson(R"({"type":"kick","reason":"admin"})");
+    });
+    Session session(Config(server.Port(), dir.Path()), nullptr);
+    session.Start();
+    CHECK(WaitFinal(session).state == SessionState::Kicked);
+
+    ed25519::Seed seed;
+    seed.fill(7);
+    auto pub = ed25519::PublicKeyOf(seed);
+    CHECK(hello["protocol"] == 2);
+    CHECK(hello["key"] == ToHex(pub.data(), pub.size()));
+    REQUIRE(proof["type"] == "proof");
+    auto sig = FromHex(proof["signature"].get<std::string>());
+    REQUIRE(sig.has_value());
+    REQUIRE(sig->size() == 64);
+    std::string signedBytes = "TS2MP-auth-v2";
+    signedBytes.append(nonce.begin(), nonce.end());
+    CHECK(signedBytes.size() == 45);
+    CHECK(crypto_ed25519_check(sig->data(), pub.data(), reinterpret_cast<const uint8_t*>(signedBytes.data()), signedBytes.size()) == 0);
+    signedBytes.back() ^= 1;
+    CHECK(crypto_ed25519_check(sig->data(), pub.data(), reinterpret_cast<const uint8_t*>(signedBytes.data()), signedBytes.size()) != 0);
+}
+
+TEST_CASE("a second challenge gets no second proof")
+{
+    test::TempDir dir;
+    std::atomic<int> proofs{0};
+    test::TestServer server([&](test::TestConnection& c) {
+        if (!c.ReadJson()) return;
+        std::string challenge = json{{"type", "challenge"}, {"nonce", std::string(64, 'a')}}.dump();
+        c.SendJson(challenge);
+        c.SendJson(challenge);
+        for (int i = 0; i < 3; ++i) {
+            auto m = c.ReadJson(400);
+            if (m && json::parse(*m)["type"] == "proof") ++proofs;
+        }
+        c.SendJson(R"({"type":"kick","reason":"admin"})");
+    });
+    Session session(Config(server.Port(), dir.Path()), nullptr);
+    session.Start();
+    CHECK(WaitFinal(session).state == SessionState::Kicked);
+    CHECK(proofs == 1);
 }

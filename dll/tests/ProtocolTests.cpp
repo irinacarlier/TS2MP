@@ -13,10 +13,14 @@ TEST_CASE("hello has exactly the protocol keys")
     hello.gameVersion = "1.18.0";
     hello.launcherVersion = "0.0.1";
     hello.packs = {1, 4, 17};
+    hello.key = std::string(64, 'c');
+    hello.password = u8"a b#c=d é";
     auto doc = nlohmann::json::parse(EncodeHello(hello));
-    CHECK(doc.size() == 8);
+    CHECK(doc.size() == 10);
     CHECK(doc["type"] == "hello");
-    CHECK(doc["protocol"] == 1);
+    CHECK(doc["protocol"] == 2);
+    CHECK(doc["key"] == std::string(64, 'c'));
+    CHECK(doc["password"] == u8"a b#c=d é");
     CHECK(doc["nickname"] == u8"Élodie");
     CHECK(doc["mod_version"] == "0.1.0");
     CHECK(doc["mod_sha256"] == std::string(64, 'a'));
@@ -78,4 +82,30 @@ TEST_CASE("parse welcome, file_error, ping")
     REQUIRE(error.has_value());
     CHECK(std::get<FileError>(*error).id == 3);
     CHECK(std::holds_alternative<Ping>(*ParseServerMessage(R"({"type":"ping"})")));
+}
+
+TEST_CASE("hello without a password sends an empty string")
+{
+    auto doc = nlohmann::json::parse(EncodeHello(Hello{}));
+    CHECK(doc["password"] == "");
+}
+
+TEST_CASE("parse challenge and proof")
+{
+    std::string nonce = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    auto m = ParseServerMessage(R"({"type":"challenge","nonce":")" + nonce + R"("})");
+    REQUIRE(m.has_value());
+    auto* challenge = std::get_if<Challenge>(&*m);
+    REQUIRE(challenge != nullptr);
+    CHECK(challenge->nonce[0] == 0x00);
+    CHECK(challenge->nonce[1] == 0x11);
+    CHECK(challenge->nonce[31] == 0xff);
+    CHECK_FALSE(ParseServerMessage(R"({"type":"challenge","nonce":"0011"})").has_value());
+    CHECK_FALSE(ParseServerMessage(R"({"type":"challenge"})").has_value());
+    CHECK_FALSE(ParseServerMessage(R"({"type":"challenge","nonce":")" + std::string(64, 'z') + R"("})").has_value());
+
+    auto proof = nlohmann::json::parse(EncodeProof(std::string(128, 'e')));
+    CHECK(proof.size() == 2);
+    CHECK(proof["type"] == "proof");
+    CHECK(proof["signature"] == std::string(128, 'e'));
 }

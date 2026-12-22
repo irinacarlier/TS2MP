@@ -1,5 +1,6 @@
 #include "net/Session.h"
 #include "core/FileReceiver.h"
+#include "core/Hex.h"
 #include "core/Frame.h"
 #include "core/Log.h"
 #include "core/SafePath.h"
@@ -106,12 +107,14 @@ namespace ts2mp {
             Emit({state});
         };
 
+        ed25519::PublicKey publicKey = ed25519::PublicKeyOf(config_.playerKey);
+        config_.hello.key = ToHex(publicKey.data(), publicKey.size());
         send(EncodeHello(config_.hello));
         FrameDecoder decoder;
         std::unique_ptr<FileReceiver> receiver;
         SessionEvent progress{SessionState::Downloading};
         std::vector<CacheEntry> keptCache;
-        bool manifestSeen = false;
+        bool manifestSeen = false, challengeSeen = false;
 
         auto finishDownload = [&]() {
             std::vector<CacheEntry> cache = keptCache;
@@ -214,6 +217,17 @@ namespace ts2mp {
                     onManifest(*manifest);
                 } else if (auto* error = std::get_if<FileError>(&*message)) {
                     fail(SessionState::SyncFailed, "server could not send file " + std::to_string(error->id) + ": " + error->reason);
+                } else if (auto* challenge = std::get_if<Challenge>(&*message)) {
+                    if (challengeSeen) {
+                        log::Write("session: second challenge ignored");
+                        continue;
+                    }
+                    challengeSeen = true;
+                    static const char kProofPrefix[] = "TS2MP-auth-v2";
+                    std::vector<uint8_t> signedBytes(kProofPrefix, kProofPrefix + sizeof kProofPrefix - 1);
+                    signedBytes.insert(signedBytes.end(), challenge->nonce.begin(), challenge->nonce.end());
+                    ed25519::Signature signature = ed25519::Sign(config_.playerKey, signedBytes.data(), signedBytes.size());
+                    send(EncodeProof(ToHex(signature.data(), signature.size())));
                 } else if (std::holds_alternative<Ping>(*message)) {
                     send(EncodeSimple("pong"));
                 } else if (auto* unknown = std::get_if<UnknownMessage>(&*message)) {
