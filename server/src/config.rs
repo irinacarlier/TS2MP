@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 
 use crate::packs::sanitize_disabled;
 
-const KEYS: [&str; 8] = [
+const KEYS: [&str; 9] = [
     "name",
     "port",
     "max_players",
+    "password",
     "game_version",
     "disabled_packs",
     "neighborhoods",
@@ -25,6 +26,10 @@ port = 7777
 
 # Number of player slots (1-64).
 max_players = 8
+
+# Password needed to join, at most 64 characters; empty means anyone can join. It travels
+# unencrypted: do not reuse a real password.
+password =
 
 # Version of Sims2EP9.exe the players must run, such as 1.10.7 (required).
 game_version =
@@ -48,6 +53,7 @@ pub struct Config {
     pub name: String,
     pub port: u16,
     pub max_players: usize,
+    pub password: String,
     pub game_version: String,
     pub disabled_packs: Vec<u8>,
     pub neighborhoods: PathBuf,
@@ -77,6 +83,13 @@ pub fn parse(text: &str, base_dir: &Path) -> Result<(Config, Vec<String>), Strin
             .ok()
             .filter(|n| (1..=64).contains(n))
             .ok_or("max_players must be 1-64")
+    })?;
+    let password = setting(&settings, "password", "", |v| {
+        if v.chars().count() <= 64 {
+            Ok(v.to_string())
+        } else {
+            Err("password must be at most 64 characters")
+        }
     })?;
     let game_version = setting(&settings, "game_version", "", |v| {
         if v.is_empty() {
@@ -125,6 +138,7 @@ pub fn parse(text: &str, base_dir: &Path) -> Result<(Config, Vec<String>), Strin
         name,
         port,
         max_players,
+        password,
         game_version,
         disabled_packs,
         neighborhoods,
@@ -231,7 +245,7 @@ mod tests {
 
     #[test]
     fn every_key_is_read() {
-        let t = "name = a=b\nport = 65535\nmax_players = 64\ngame_version = 1.0.0\n\
+        let t = "name = a=b\nport = 65535\nmax_players = 64\ngame_version = 1.0.0\npassword = s3cret\n\
                  disabled_packs =\nneighborhoods = Hoods\ndev_mode = true\nannounce = true\n";
         let (c, w) = parse(t, Path::new("base")).unwrap();
         assert_eq!(
@@ -240,6 +254,7 @@ mod tests {
                 name: "a=b".into(),
                 port: 65535,
                 max_players: 64,
+                password: "s3cret".into(),
                 game_version: "1.0.0".into(),
                 disabled_packs: vec![],
                 neighborhoods: Path::new("base").join("Hoods"),
@@ -308,6 +323,35 @@ mod tests {
     fn name_length_counts_characters() {
         let t = format!("game_version = 1.10.7\nname = {}\n", "é".repeat(64));
         assert!(parse(&t, Path::new(".")).is_ok());
+    }
+
+    #[test]
+    fn password_defaults_to_empty() {
+        for t in [
+            "game_version = 1.10.7\n",
+            "game_version = 1.10.7\npassword =\n",
+        ] {
+            assert_eq!(parse(t, Path::new(".")).unwrap().0.password, "", "{t}");
+        }
+    }
+
+    #[test]
+    fn password_keeps_inner_spaces_hash_and_equals() {
+        let t = "game_version = 1.10.7\n  password = a b#c=d é  \n";
+        let (c, w) = parse(t, Path::new(".")).unwrap();
+        assert_eq!(c.password, "a b#c=d é");
+        assert!(w.is_empty());
+    }
+
+    #[test]
+    fn password_over_64_chars_is_an_error() {
+        let fits = format!("game_version = 1.10.7\npassword = {}\n", "é".repeat(64));
+        assert!(parse(&fits, Path::new(".")).is_ok());
+        let long = format!("game_version = 1.10.7\npassword = {}\n", "é".repeat(65));
+        assert_eq!(
+            error(&long),
+            "line 2: password must be at most 64 characters"
+        );
     }
 
     #[test]

@@ -7,6 +7,10 @@ port = 7777
 # Number of player slots (1-64).
 max_players = 8
 
+# Password needed to join, at most 64 characters; empty means anyone can join. It travels
+# unencrypted: do not reuse a real password.
+password =
+
 # Version of Sims2EP9.exe the players must run, such as 1.10.7 (required).
 game_version = 1.10.7
 

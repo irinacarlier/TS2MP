@@ -38,6 +38,17 @@ async fn udp_reply_counts_players() {
     assert_eq!(reply["port"], s.tcp_port());
     assert_eq!(reply["mod_version"], "0.0.3");
     assert_eq!(reply["disabled_packs"], serde_json::json!([1, 4]));
+    assert_eq!(reply["password"], false);
+}
+
+#[tokio::test]
+async fn udp_reply_says_a_password_is_set() {
+    let (s, _d) = start_server(&[LOT], "password = s3cret\n", Timeouts::default()).await;
+    let udp_port = s.udp_port().expect("discovery not started");
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let reply = discover(&socket, udp_port).await;
+    assert_eq!(reply["password"], true);
+    assert!(!reply.to_string().contains("s3cret"));
 }
 
 #[tokio::test]

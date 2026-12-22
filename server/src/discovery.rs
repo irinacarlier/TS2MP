@@ -93,6 +93,7 @@ pub struct DiscoveryInfo {
     pub game_version: String,
     pub mod_version: String,
     pub disabled_packs: Vec<u8>,
+    pub password: bool,
 }
 
 /// The answer to a discovery request; `None` for any other datagram.
@@ -114,6 +115,7 @@ pub fn reply_for(datagram: &[u8], info: &DiscoveryInfo) -> Option<Vec<u8>> {
         "game_version": info.game_version,
         "mod_version": info.mod_version,
         "disabled_packs": info.disabled_packs,
+        "password": info.password,
     });
     Some(reply.to_string().into_bytes())
 }
@@ -161,6 +163,7 @@ mod tests {
             game_version: "1.10.7".into(),
             mod_version: "0.0.3".into(),
             disabled_packs: vec![1, 4],
+            password: false,
         }
     }
 
@@ -170,9 +173,28 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(&r).unwrap();
         assert_eq!(
             v,
-            serde_json::json!({"ts2mp":"server","v":1,"name":"Lilas","port":7777,"players":2,"max_players":8,"game_version":"1.10.7","mod_version":"0.0.3","disabled_packs":[1,4]})
+            serde_json::json!({"ts2mp":"server","v":1,"name":"Lilas","port":7777,"players":2,"max_players":8,"game_version":"1.10.7","mod_version":"0.0.3","disabled_packs":[1,4],"password":false})
         );
         assert!(r.len() <= 2048);
+    }
+
+    fn password_in_reply(info: &DiscoveryInfo) -> Value {
+        let r = reply_for(br#"{"ts2mp":"discover","v":1}"#, info).unwrap();
+        serde_json::from_slice::<Value>(&r).unwrap()["password"].clone()
+    }
+
+    #[test]
+    fn reply_says_password_true_when_set() {
+        let info = DiscoveryInfo {
+            password: true,
+            ..info()
+        };
+        assert_eq!(password_in_reply(&info), true);
+    }
+
+    #[test]
+    fn reply_says_password_false_when_empty() {
+        assert_eq!(password_in_reply(&info()), false);
     }
 
     #[test]

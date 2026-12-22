@@ -95,6 +95,7 @@ impl Server {
             game_version: config.game_version.clone(),
             mod_version: ACCEPTED_MOD_VERSION.to_owned(),
             disabled_packs: config.disabled_packs.clone(),
+            password: !config.password.is_empty(),
         };
         let shared = Arc::new(Shared {
             server_name: config.name,
