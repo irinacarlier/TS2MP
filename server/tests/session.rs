@@ -423,3 +423,34 @@ async fn stop_is_prompt_with_a_stalled_reader() {
     );
     assert_eq!(players.count(), 0);
 }
+
+#[tokio::test]
+async fn refused_hello_keeps_its_pending_slot_until_closed() {
+    let (s, _d) = start_server(&[LOT], "", Timeouts::default()).await;
+    let mut refused = Vec::new();
+    for _ in 0..4 {
+        let mut c = Client::connect(s.tcp_port()).await;
+        c.hello_with(|h| h["protocol"] = json!(2)).await;
+        c.recv_type("kick").await;
+        refused.push(c);
+    }
+    let started = Instant::now();
+    let mut fifth = Client::connect(s.tcp_port()).await;
+    fifth.expect_closed().await;
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "closed after {:?}",
+        started.elapsed()
+    );
+    drop(refused);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let mut c = Client::connect(s.tcp_port()).await;
+        c.hello("Bob").await;
+        if c.recv().await.is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "slots still taken after 1 s");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

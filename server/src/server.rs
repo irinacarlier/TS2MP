@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use socket2::SockRef;
 use tokio::net::{TcpListener, UdpSocket};
@@ -104,6 +104,7 @@ impl Server {
             hood,
             players: players.clone(),
             timeouts: opts.timeouts,
+            unadmitted_log: Mutex::new(Throttle::new(THROTTLED_LOG_EVERY)),
         });
         let (shutdown, stopping) = watch::channel(false);
         let discovery = udp.map(|(socket, _)| {
@@ -174,7 +175,7 @@ struct PendingCounts {
     by_ip: HashMap<IpAddr, usize>,
 }
 
-/// Counts the connections that have not sent their hello yet.
+/// Counts the connections that are not admitted yet.
 #[derive(Clone)]
 struct Pending {
     counts: Arc<Mutex<PendingCounts>>,
@@ -213,7 +214,7 @@ impl Pending {
     }
 }
 
-/// Held by a session until its hello is received.
+/// Held by a session until it is admitted or closed.
 pub(crate) struct PendingSlot {
     pending: Pending,
     ip: IpAddr,
@@ -228,16 +229,6 @@ impl Drop for PendingSlot {
             if *from_ip == 0 {
                 counts.by_ip.remove(&self.ip);
             }
-        }
-    }
-}
-
-fn log_throttled(throttle: &mut Throttle, text: &str) {
-    if let Some(skipped) = throttle.allow(Instant::now()) {
-        if skipped == 0 {
-            log::line(text);
-        } else {
-            log::line(&format!("{text} ({skipped} more since the last one)"));
         }
     }
 }
@@ -260,7 +251,7 @@ async fn accept_loop(
                 Ok((stream, addr)) => {
                     let Some(slot) = pending.enter(addr.ip()) else {
                         drop(stream);
-                        log_throttled(
+                        log::throttled(
                             &mut refused_log,
                             &format!("{addr} refused: too many connections waiting for their hello"),
                         );
@@ -273,7 +264,7 @@ async fn accept_loop(
                     sessions.spawn(session);
                 }
                 Err(e) => {
-                    log_throttled(&mut accept_error_log, &format!("cannot accept a connection: {e}"));
+                    log::throttled(&mut accept_error_log, &format!("cannot accept a connection: {e}"));
                     tokio::time::sleep(ACCEPT_RETRY).await;
                 }
             },

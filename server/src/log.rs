@@ -1,76 +1,179 @@
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const QUEUED_LINES: usize = 4096;
+const ROTATE_AT: u64 = 10 * 1024 * 1024;
 
 enum Message {
     Line(String),
     Flush(Sender<()>),
 }
 
-static WRITER: OnceLock<Sender<Message>> = OnceLock::new();
+/// Lines waiting for the log thread; a line that finds the queue full is dropped and counted.
+struct Queue {
+    sender: SyncSender<Message>,
+    dropped: AtomicU64,
+}
+
+impl Queue {
+    fn new(sender: SyncSender<Message>) -> Self {
+        Self {
+            sender,
+            dropped: AtomicU64::new(0),
+        }
+    }
+
+    fn push(&self, line: String) {
+        let dropped = self.dropped.load(Ordering::Relaxed);
+        if dropped > 0 {
+            let notice = stamped(&format!("{dropped} log lines dropped"));
+            if self.sender.try_send(Message::Line(notice)).is_err() {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            self.dropped.fetch_sub(dropped, Ordering::Relaxed);
+        }
+        if let Err(TrySendError::Full(_)) = self.sender.try_send(Message::Line(line)) {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn flush(&self) {
+        let (done, written) = mpsc::channel();
+        if self.sender.send(Message::Flush(done)).is_ok() {
+            let _ = written.recv();
+        }
+    }
+}
+
+static WRITER: OnceLock<Queue> = OnceLock::new();
 
 /// Starts the thread that writes every later `line` to standard output and appends it to
-/// `dir/logs/server.log`. A second call keeps the first file.
+/// `dir/logs/server.log`, moved to `server.log.1` past 10 MiB. A second call keeps the first file.
 pub fn init(dir: &Path) -> Result<(), String> {
     let folder = dir.join("logs");
     let path = folder.join("server.log");
     let file = fs::create_dir_all(&folder)
-        .and_then(|()| OpenOptions::new().create(true).append(true).open(&path))
+        .and_then(|()| LogFile::open(&path, ROTATE_AT))
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     if WRITER.get().is_some() {
         return Ok(());
     }
-    let (sender, receiver) = mpsc::channel();
+    let (sender, receiver) = mpsc::sync_channel(QUEUED_LINES);
     thread::Builder::new()
         .name("log".into())
         .spawn(move || write_lines(&receiver, file))
         .map_err(|e| format!("cannot start the log: {e}"))?;
-    let _ = WRITER.set(sender);
+    let _ = WRITER.set(Queue::new(sender));
     Ok(())
 }
 
-fn write_lines(messages: &Receiver<Message>, mut file: File) {
+struct LogFile {
+    path: PathBuf,
+    file: File,
+    size: u64,
+    limit: u64,
+}
+
+impl LogFile {
+    fn open(path: &Path, limit: u64) -> io::Result<Self> {
+        let file = Self::append(path)?;
+        let size = file.metadata()?.len();
+        Ok(Self {
+            path: path.to_owned(),
+            file,
+            size,
+            limit,
+        })
+    }
+
+    fn append(path: &Path) -> io::Result<File> {
+        OpenOptions::new().create(true).append(true).open(path)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        if self.size > 0 && self.size + bytes.len() as u64 > self.limit {
+            self.rotate();
+        }
+        if self.file.write_all(bytes).is_ok() {
+            self.size += bytes.len() as u64;
+        }
+    }
+
+    /// Keeps writing to the same file when it cannot be moved, until the limit is passed again.
+    fn rotate(&mut self) {
+        let _ = self.file.flush();
+        let mut old = OsString::from(self.path.as_os_str());
+        old.push(".1");
+        let moved =
+            fs::rename(&self.path, PathBuf::from(old)).and_then(|()| Self::append(&self.path));
+        if let Ok(file) = moved {
+            self.file = file;
+        }
+        self.size = 0;
+    }
+
+    fn flush(&mut self) {
+        let _ = self.file.flush();
+    }
+}
+
+fn write_lines(messages: &Receiver<Message>, mut file: LogFile) {
     for message in messages {
         match message {
             Message::Line(line) => {
                 let _ = io::stdout().write_all(line.as_bytes());
-                let _ = file.write_all(line.as_bytes());
+                file.write(line.as_bytes());
             }
             Message::Flush(done) => {
                 let _ = io::stdout().flush();
-                let _ = file.flush();
+                file.flush();
                 let _ = done.send(());
             }
         }
     }
 }
 
-/// One dated line (UTC) on standard output and in the log file. Never waits for the writes.
-pub fn line(text: &str) {
+fn stamped(text: &str) -> String {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    let line = format!("{} {text}\n", timestamp(now));
+    format!("{} {text}\n", timestamp(now))
+}
+
+/// One dated line (UTC) on standard output and in the log file. Never waits for the writes; a
+/// line is dropped and counted while 4096 lines wait.
+pub fn line(text: &str) {
+    let line = stamped(text);
     match WRITER.get() {
-        Some(writer) => {
-            let _ = writer.send(Message::Line(line));
-        }
+        Some(queue) => queue.push(line),
         None => print!("{line}"),
     }
 }
 
 /// Waits until every earlier line is written.
 pub fn flush() {
-    let Some(writer) = WRITER.get() else {
-        return;
-    };
-    let (done, written) = mpsc::channel();
-    if writer.send(Message::Flush(done)).is_ok() {
-        let _ = written.recv();
+    if let Some(queue) = WRITER.get() {
+        queue.flush();
+    }
+}
+
+/// Writes `text` unless `throttle` holds it back, with the count of lines held back since the
+/// last one.
+pub fn throttled(throttle: &mut Throttle, text: &str) {
+    if let Some(skipped) = throttle.allow(Instant::now()) {
+        if skipped == 0 {
+            line(text);
+        } else {
+            line(&format!("{text} ({skipped} more since the last one)"));
+        }
     }
 }
 
@@ -187,6 +290,61 @@ mod tests {
         assert_eq!(t.allow(at(10_000)), Some(2));
         assert_eq!(t.allow(at(10_001)), None);
         assert_eq!(t.allow(at(30_000)), Some(1));
+    }
+
+    fn text_of(message: Message) -> String {
+        match message {
+            Message::Line(line) => line,
+            Message::Flush(_) => panic!("unexpected flush"),
+        }
+    }
+
+    #[test]
+    fn full_queue_drops_and_counts_then_says_so() {
+        let (sender, receiver) = mpsc::sync_channel(2);
+        let queue = Queue::new(sender);
+        for n in 0..5 {
+            queue.push(format!("line {n}\n"));
+        }
+        assert_eq!(queue.dropped.load(Ordering::Relaxed), 3);
+        let first: Vec<String> = receiver.try_iter().map(text_of).collect();
+        assert_eq!(first, ["line 0\n", "line 1\n"]);
+        queue.push("after\n".into());
+        let next: Vec<String> = receiver.try_iter().map(text_of).collect();
+        assert_eq!(next.len(), 2, "{next:?}");
+        assert!(next[0].ends_with(" 3 log lines dropped\n"), "{}", next[0]);
+        assert_eq!(next[1], "after\n");
+        assert_eq!(queue.dropped.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn log_file_rotates_past_the_limit_keeping_one_old_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("server.log");
+        let old = dir.path().join("server.log.1");
+        std::fs::write(&path, "0123456789\n").unwrap();
+        let mut file = LogFile::open(&path, 20).unwrap();
+        file.write(b"abcdefgh\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "0123456789\nabcdefgh\n"
+        );
+        assert!(!old.exists());
+        file.write(b"second\n");
+        file.flush();
+        assert_eq!(
+            std::fs::read_to_string(&old).unwrap(),
+            "0123456789\nabcdefgh\n"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second\n");
+        file.write(b"third line!!\n");
+        file.write(b"fourth\n");
+        file.flush();
+        assert_eq!(
+            std::fs::read_to_string(&old).unwrap(),
+            "second\nthird line!!\n"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "fourth\n");
     }
 
     // The log file is process wide: only this test may call `init`.

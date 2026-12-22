@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::checks::{CheckContext, check_hello};
 use crate::hood::Hood;
-use crate::log::{self, sanitize_for_log};
+use crate::log::{self, Throttle, sanitize_for_log};
 use crate::players::{Control, PlayerId, PlayerState, Players};
 use crate::protocol::{
     ClientMessage, Frame, FrameDecoder, GetItem, Hello, MAX_DATA, MAX_JSON, MAX_JSON_BEFORE_HELLO,
@@ -40,6 +40,8 @@ pub(crate) struct Shared {
     pub hood: Hood,
     pub players: Players,
     pub timeouts: Timeouts,
+    /// For the connections that are never admitted.
+    pub unadmitted_log: Mutex<Throttle>,
 }
 
 /// Resolves once the server stops, or is dropped.
@@ -94,13 +96,12 @@ pub(crate) async fn run(
     mut stopping: watch::Receiver<bool>,
 ) {
     let _ = stream.set_nodelay(true);
-    log::line(&format!("{addr} connected"));
     let (read, mut write) = stream.into_split();
     let mut reader = Reader::new(read);
     let (control_tx, control) = mpsc::unbounded_channel();
-    let mut who = addr.to_string();
     let admitted = admit(&mut reader, addr, &shared, &mut stopping, control_tx).await;
-    drop(pending);
+    let mut pending = Some(pending);
+    let mut who = None;
     let mut unsent = Vec::new();
     let end = match admitted {
         Err(end) => end,
@@ -109,8 +110,10 @@ pub(crate) async fn run(
                 id,
                 players: shared.players.clone(),
             };
+            pending = None;
+            log::line(&format!("{addr} connected"));
             reader.decoder.set_max_json(MAX_JSON);
-            who = format!("{addr} {}", sanitize_for_log(&nickname));
+            let name = who.insert(format!("{addr} {}", sanitize_for_log(&nickname)));
             let (out_tx, out_rx) = mpsc::channel(QUEUE);
             let activity = Activity::new();
             let mut writer = Writer {
@@ -123,7 +126,7 @@ pub(crate) async fn run(
                 },
                 shared: &shared,
                 id,
-                who: &who,
+                who: name,
                 buffer: vec![0; DATA_HEADER + MAX_DATA],
             };
             let end = tokio::select! {
@@ -136,22 +139,25 @@ pub(crate) async fn run(
             end
         }
     };
-    match end {
-        End::Close(why) => log::line(&format!("{who} closed ({why})")),
-        End::Kick {
-            reason,
-            text,
-            detail,
-        } => {
-            let detail = if detail.is_empty() {
-                String::new()
-            } else {
-                format!(": {detail}")
-            };
-            log::line(&format!("{who} kicked ({reason}{detail})"));
-            kick_and_close(&mut write, &mut reader, &unsent, &reason, text.as_deref()).await;
+    let outcome = match &end {
+        End::Close(why) => format!("closed ({why})"),
+        End::Kick { reason, detail, .. } if detail.is_empty() => format!("kicked ({reason})"),
+        End::Kick { reason, detail, .. } => format!("kicked ({reason}: {detail})"),
+    };
+    match &who {
+        Some(who) => log::line(&format!("{who} {outcome}")),
+        None => {
+            let mut throttle = shared
+                .unadmitted_log
+                .lock()
+                .expect("unadmitted log lock poisoned");
+            log::throttled(&mut throttle, &format!("{addr} connected, then {outcome}"));
         }
     }
+    if let End::Kick { reason, text, .. } = &end {
+        kick_and_close(&mut write, &mut reader, &unsent, reason, text.as_deref()).await;
+    }
+    drop(pending);
 }
 
 async fn admit(
