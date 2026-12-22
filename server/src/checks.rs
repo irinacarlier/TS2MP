@@ -33,11 +33,17 @@ pub fn check_hello(h: &Hello, ctx: &CheckContext) -> Result<String, &'static str
         return Err("packs");
     }
     let nickname = h.nickname.trim();
-    if !NICKNAME_CHARS.contains(&nickname.chars().count()) || nickname.chars().any(char::is_control)
+    if !NICKNAME_CHARS.contains(&nickname.chars().count())
+        || nickname.chars().any(|c| c.is_control() || is_bidi_control(c))
     {
         return Err("nickname");
     }
     Ok(nickname.to_owned())
+}
+
+/// Bidirectional embeddings, overrides and isolates.
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 #[cfg(test)]
@@ -131,6 +137,20 @@ mod tests {
         let mut h = good();
         h.nickname = "Jean Pierre".into();
         assert_eq!(check_hello(&h, &ctx()), Ok("Jean Pierre".into()));
+    }
+
+    #[test]
+    fn nickname_with_bidi_controls_is_refused() {
+        for c in ('\u{202a}'..='\u{202e}').chain('\u{2066}'..='\u{2069}') {
+            let mut h = good();
+            h.nickname = format!("Bo{c}b");
+            assert_eq!(check_hello(&h, &ctx()), Err("nickname"), "{c:?}");
+        }
+        for ok in ["Bo\u{2029}b", "Bo\u{2065}b", "Bo\u{206a}b", "Zoë"] {
+            let mut h = good();
+            h.nickname = ok.into();
+            assert_eq!(check_hello(&h, &ctx()), Ok(ok.into()), "{ok:?}");
+        }
     }
 
     #[test]
