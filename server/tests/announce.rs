@@ -286,3 +286,19 @@ async fn stop_gives_up_after_two_seconds_when_the_announce_hangs() {
         "{elapsed:?}"
     );
 }
+
+#[tokio::test]
+async fn stop_withdraws_even_when_the_announce_in_flight_hangs() {
+    let mut fake = FakeRegistry::start(&[None, Some(204)]).await;
+    let (announcer, _lines) = announcer(&fake).await;
+    assert!(fake.next_request().await.starts_with("POST /v1/announce "));
+    let started = Instant::now();
+    assert!(announcer.stop().await);
+    let elapsed = started.elapsed();
+    assert!(elapsed <= Duration::from_millis(2100), "{elapsed:?}");
+    assert!(
+        fake.next_request()
+            .await
+            .starts_with("POST /v1/withdraw HTTP/1.1\r\n")
+    );
+}

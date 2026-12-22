@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::sync::Notify;
@@ -14,6 +14,7 @@ pub const URL_VARIABLE: &str = "TS2MP_REGISTRY_URL";
 pub const INTERVAL: Duration = Duration::from_secs(5 * 60);
 const ANNOUNCE_TIMEOUT: Duration = Duration::from_secs(10);
 const WITHDRAW_TIMEOUT: Duration = Duration::from_secs(2);
+const IN_FLIGHT_GRACE: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
@@ -177,18 +178,16 @@ impl Announcer {
         }
     }
 
-    /// Lets an announce in flight get its answer, then withdraws; `true` when the registry
-    /// confirmed it. Never waits more than 2 s in all.
+    /// Lets an announce in flight get its answer for at most 1 s, then withdraws; `true` when
+    /// the registry confirmed it. Never waits more than 2 s in all.
     pub async fn stop(mut self) -> bool {
+        let deadline = Instant::now() + WITHDRAW_TIMEOUT;
         self.stop.notify_one();
-        let task = &mut self.task;
-        let registry = &self.registry;
-        timeout(WITHDRAW_TIMEOUT, async move {
-            let _ = task.await;
-            registry.post("/v1/withdraw", WITHDRAW_TIMEOUT).await
-        })
-        .await
-            == Ok(Ok(204))
+        if timeout(IN_FLIGHT_GRACE, &mut self.task).await.is_err() {
+            self.task.abort();
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        timeout(left, self.registry.post("/v1/withdraw", left)).await == Ok(Ok(204))
     }
 }
 
