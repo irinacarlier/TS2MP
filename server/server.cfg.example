@@ -1,0 +1,26 @@
+# TS2MP server settings: key = value, lines starting with # are comments.
+
+# Name shown to players (1-64 characters).
+name = TS2MP server
+
+# TCP port of the game.
+port = 7777
+
+# Number of player slots (1-64).
+max_players = 8
+
+# Version of Sims2EP9.exe the players must run, such as 1.10.7 (required).
+game_version = 1.10.7
+
+# Numbers of the packs turned off, separated by commas. 17 and the kits are always on.
+disabled_packs =
+
+# Folder sent to the players, relative to this file or absolute.
+neighborhoods = Neighborhoods
+
+# true skips the check of the mod file (test builds only).
+dev_mode = false
+
+# true adds this server to the public server list in the launcher, which publishes this
+# computer's public IP address.
+announce = false

@@ -5,7 +5,7 @@
 A fan-made multiplayer mod for **The Sims 2™ Legacy Collection** (Steam), and the launcher that finds servers, checks your game and starts it ready to play together.
 
 > [!WARNING]
-> **Early release.** Version 0.0.3 adds the first version of the in-game mod: it downloads the server's neighborhood while the game loads. There is no server program to host one yet, so you cannot play together for now.
+> **Early release.** Version 0.0.4 adds the dedicated server and a public server list. The server hands out its neighborhoods to the players, and the in-game mod downloads them while the game loads. What players do in the game is not kept yet.
 
 ## Download
 
@@ -15,7 +15,7 @@ Get the latest installer from the [Releases page](https://github.com/irinacarlie
 
 ## What the launcher does
 
-- **Finds servers** on your local network, or joins one directly by its `IP:port`. It remembers the last addresses you used.
+- **Finds servers** on your local network and on the internet, in one list: servers that chose to appear in the public list are marked with a globe. You can also join a server directly by its `IP:port`. It remembers the last addresses you used.
 - **Checks compatibility** with each server: game version, mod version and the expansion packs the server accepts. If a server refuses some of your packs, they are turned off for that session only. Your game files are never changed.
 - **Starts the game** with the right packs and hides itself while you play. It comes back when you quit the game.
 - **Keeps the mod up to date** from this repository's releases. Every download is checked against its SHA-256 checksum before it is installed, and the mod is never replaced while the game is running.
@@ -31,6 +31,20 @@ The launcher installs the mod in the game folder and keeps it up to date. It onl
 - **Leaves your own game alone.** While you play online, the game reads and saves that copy, never your own neighborhoods.
 - **Explains a refusal.** If the server turns you down (different packs or mod version, removed by an administrator, connection lost), a message in the game's language says why, then the game closes.
 
+## Host a server
+
+The server runs on Windows or Linux and does not need the game installed.
+
+1. Download the server archive for your system from the [Releases page](https://github.com/irinacarlier/TS2MP/releases) and extract it.
+2. On a computer with the game, open each neighborhood you want to share once in single player, then quit. Copy the `Neighborhoods` folder from `Documents\EA Games\<your game>` next to the server program.
+3. Run `ts2mp-server` (`./ts2mp-server` on Linux) once: it creates `server.cfg` and stops. In that file, set `game_version` to the version shown in the launcher's Settings, and `disabled_packs` to the numbers of the packs you turn off. `server.cfg.example` shows a filled-in file.
+4. Open TCP port 7777 (the `port` setting) and UDP port 47777 in your firewall. For players outside your local network, also forward TCP port 7777 (the `port` setting) and UDP port 47777 on your router.
+5. Run the server again. Type `list` to see the players, `kick <nickname> [text]` to disconnect one, `stop` to shut it down.
+
+To appear in the public server list of every launcher, set `announce = true` in `server.cfg`. This makes your public IP address visible to everyone. The server only shows up if TCP port 7777 (the `port` setting) and UDP port 47777 are forwarded on your router; a host behind CGNAT (no public IPv4 address of its own) cannot be listed.
+
+A neighborhood that needs a disabled pack is not sent. To change the neighborhoods, stop the server before replacing the `Neighborhoods` folder, then start it again.
+
 ## Planned features
 
 Where the mod is heading. Ticked items already work; the list may change with your feedback.
@@ -39,8 +53,8 @@ Where the mod is heading. Ticked items already work; the list may change with yo
 - [ ] **One shared neighborhood.** Every player on a server plays in the same neighborhood, each with their own households, at the same time.
 - [ ] **Lot ownership.** You claim a lot by playing it. Other players cannot enter or change it until you release it, even while you are offline. Apartment units are owned one by one.
 - [x] **Your saves stay safe.** Online play uses its own copy of the neighborhood, sent by the server. Your offline game and saves are never touched.
-- [ ] **Dedicated server.** A separate program hosts the neighborhood. Find servers on your local network or join one by address.
-- [ ] **Public server list**, to find servers outside your local network.
+- [x] **Dedicated server.** A separate program hosts the neighborhood. Find servers on your local network or join one by address.
+- [x] **Public server list**, to find servers outside your local network.
 
 Not planned for now: two players on the same lot at the same time.
 
