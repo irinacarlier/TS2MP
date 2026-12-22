@@ -69,10 +69,10 @@ pub(crate) fn sanitize_disabled(disabled: &[u8]) -> Vec<u8> {
 }
 
 fn mod_version(game: &GameInfo) -> Option<String> {
-    // Dev builds only: pretend a mod version is installed, to preview compatible servers without the DLL.
+    // Dev builds only: pretend a mod version is installed ("none" pretends it is missing), to preview the UI either way.
     #[cfg(debug_assertions)]
     if let Ok(v) = std::env::var("TS2MP_FAKE_MOD_VERSION") {
-        return Some(v);
+        return (v != "none").then_some(v);
     }
     game::file_version(&game::mod_dll_path(&game.dir))
 }

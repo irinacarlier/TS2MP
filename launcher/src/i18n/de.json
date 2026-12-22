@@ -90,10 +90,8 @@
   "blocked.mod": "{name} benötigt die Mod-Version {mod}.",
   "blocked.pack": "Für {name} fehlt dir: {packs}.",
   "servers.launching": "Wird gestartet…",
-  "update.firstVersion": "Version {version}",
-  "update.firstTitle": "Installiere den Mod, um zu spielen",
-  "update.firstBody": "Ohne den Mod kannst du keinem Server beitreten.",
   "update.firstInstall": "Installieren",
+  "update.firstInstalling": "Wird installiert…",
   "update.firstDone": "Mod installiert.",
   "settings.saved": "Gespeichert"
 }

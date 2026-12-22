@@ -90,10 +90,8 @@
   "blocked.mod": "{name} needs mod version {mod}.",
   "blocked.pack": "To join {name} you need: {packs}.",
   "servers.launching": "Launching…",
-  "update.firstVersion": "Version {version}",
-  "update.firstTitle": "Install the mod to play",
-  "update.firstBody": "Without the mod you cannot join any server.",
   "update.firstInstall": "Install",
+  "update.firstInstalling": "Installing…",
   "update.firstDone": "Mod installed.",
   "settings.saved": "Saved"
 }

@@ -90,10 +90,8 @@
   "blocked.mod": "{name} requiere la versión {mod} del mod.",
   "blocked.pack": "Para unirte a {name} te falta: {packs}.",
   "servers.launching": "Iniciando…",
-  "update.firstVersion": "Versión {version}",
-  "update.firstTitle": "Instala el mod para jugar",
-  "update.firstBody": "Sin el mod no puedes unirte a ningún servidor.",
   "update.firstInstall": "Instalar",
+  "update.firstInstalling": "Instalando…",
   "update.firstDone": "Mod instalado.",
   "settings.saved": "Guardado"
 }
