@@ -1,5 +1,7 @@
 #include "game/Mod.h"
 #include "core/Handoff.h"
+#include "core/KickText.h"
+#include "core/PlayerKey.h"
 #include "core/Identity.h"
 #include "core/Lang.h"
 #include "core/Log.h"
@@ -53,15 +55,7 @@ namespace mod {
         std::string ClosingText(const SessionEvent& e)
         {
             switch (e.state) {
-            case SessionState::Kicked: {
-                std::string key = "kick." + e.kickReason;
-                std::string text = lang::Text(key);
-                if (e.kickReason.empty() || text == key) {
-                    text = lang::Text("kick.unknown");
-                    if (!e.kickText.empty()) text += " " + e.kickText;
-                }
-                return text;
-            }
+            case SessionState::Kicked: return KickMessage(e.kickReason, e.kickText, [](std::string_view key) { return lang::Text(key); });
             case SessionState::Unreachable: return lang::Text("net.unreachable", {g_rawServer});
             case SessionState::Lost: return lang::Text("net.lost");
             case SessionState::SyncFailed: return lang::Text("sync.failed");
@@ -139,6 +133,12 @@ namespace mod {
         if (!patch::Verify(startup_gate::Checks())) return Unsupported(true, "startup code differs");
 
         bool online = handoff.status == HandoffStatus::Ok;
+        std::optional<ed25519::Seed> playerKey;
+        if (online && !(playerKey = LoadOrCreatePlayerKey(paths::AppData() / L"identity.key"))) {
+            online = false;
+            g_noSession.state = SessionState::Kicked;
+            g_noSession.kickReason = "identity";
+        }
         g_serverDir = online ? paths::ServerDir(handoff.value.server.host, handoff.value.server.port) : paths::AppData() / L"servers" / L"none";
         if (!hood_path::Install(online ? g_serverDir / L"Neighborhoods" : g_serverDir / L"Empty"))
             return Unsupported(true, "file functions differ");
@@ -146,6 +146,8 @@ namespace mod {
 
         if (online) {
             SessionConfig config;
+            config.playerKey = *playerKey;
+            config.hello.password = handoff.value.password;
             config.server = handoff.value.server;
             config.serverDir = g_serverDir;
             config.hello.nickname = handoff.value.nickname;

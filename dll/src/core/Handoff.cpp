@@ -63,6 +63,7 @@ namespace ts2mp {
         result.rawServer = text("server");
         result.value.nickname = text("nickname");
         result.value.launcherVersion = text("launcher_version");
+        result.value.password = text("password");
         auto packs = doc.find("disabled_packs");
         if (packs != doc.end() && packs->is_array())
             for (const auto& p : *packs)

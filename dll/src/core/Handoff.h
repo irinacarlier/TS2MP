@@ -17,6 +17,7 @@ namespace ts2mp {
         std::string nickname;
         std::vector<int> disabledPacks;
         std::string launcherVersion;
+        std::string password;
     };
 
     enum class HandoffStatus { Missing, Ignored, BadServer, BadNickname, Ok };

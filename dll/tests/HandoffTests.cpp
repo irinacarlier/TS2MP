@@ -87,3 +87,12 @@ TEST_CASE("handoff file is deleted after reading")
     CHECK(LoadAndDeleteHandoff(file).status == HandoffStatus::Ignored);
     CHECK_FALSE(std::filesystem::exists(file));
 }
+
+TEST_CASE("handoff password is read and defaults to empty")
+{
+    CHECK(ParseHandoff(kExample).value.password.empty());
+    HandoffResult r = ParseHandoff(u8R"({"v":1,"server":"h:7777","nickname":"Testeur","password":"a b#c=d é","launcher_version":"0.0.5"})");
+    REQUIRE(r.status == HandoffStatus::Ok);
+    CHECK(r.value.password == u8"a b#c=d é");
+    CHECK(ParseHandoff(R"({"v":1,"server":"h:7777","nickname":"Testeur","password":42})").value.password.empty());
+}
