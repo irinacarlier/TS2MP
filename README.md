@@ -5,7 +5,7 @@
 A fan-made multiplayer mod for **The Sims 2™ Legacy Collection** (Steam), and the launcher that finds servers, checks your game and starts it ready to play together.
 
 > [!WARNING]
-> **Early release.** Version 0.1.0 adds server passwords and bans. The dedicated server hands out its neighborhoods to the players, and the in-game mod downloads them while the game loads. What players do in the game is not kept yet.
+> **Early release.**  The dedicated server hands out its neighborhoods to the players, and the in-game mod downloads them while the game loads. What players do in the game is not kept yet.
 
 ## Download
 
