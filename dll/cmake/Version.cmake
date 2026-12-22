@@ -1,5 +1,5 @@
 set(TS2MP_VERSION "" CACHE STRING "Mod version X.Y.Z (default: latest v* git tag)")
-if(TS2MP_VERSION STREQUAL "")
+if("$CACHE{TS2MP_VERSION}" STREQUAL "")
     execute_process(COMMAND git describe --tags --abbrev=0 --match "v*"
                     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
                     OUTPUT_VARIABLE _tag OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE _rc ERROR_QUIET)
@@ -8,7 +8,7 @@ if(TS2MP_VERSION STREQUAL "")
     endif()
     string(REGEX REPLACE "^v" "" _version "${_tag}")
 else()
-    set(_version "${TS2MP_VERSION}")
+    set(_version "$CACHE{TS2MP_VERSION}")
 endif()
 if(NOT _version MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)$")
     message(FATAL_ERROR "Invalid mod version '${_version}': expected X.Y.Z")
