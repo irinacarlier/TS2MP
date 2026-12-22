@@ -1,6 +1,6 @@
 [package]
 name = "launcher"
-version = "0.0.5"
+version = "0.1.0"
 description = "Launcher for The Sims 2 Multiplayer mod (TS2MP)"
 authors = ["irinacarlier"]
 license = "GPL-3.0-or-later"

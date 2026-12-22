@@ -1,7 +1,7 @@
 {
   "name": "ts2mp-launcher",
   "private": true,
-  "version": "0.0.5",
+  "version": "0.1.0",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "scripts": {
