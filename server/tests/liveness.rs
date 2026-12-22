@@ -10,6 +10,7 @@ use ts2mp_server::server::Timeouts;
 const SHORT: Timeouts = Timeouts {
     hello: Duration::from_millis(300),
     silence: Duration::from_secs(1),
+    password_window: Duration::from_secs(60),
 };
 const LOT: (&str, &[u8]) = ("N001/Lots/N001_Lot1.package", b"lot");
 

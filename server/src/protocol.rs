@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::auth::Password;
 use crate::hood::hex;
 
 pub const MAX_JSON: usize = 4 * 1024 * 1024;
@@ -117,7 +118,7 @@ pub struct Hello {
     #[serde(default)]
     pub key: String,
     #[serde(default)]
-    pub password: String,
+    pub password: Password,
 }
 
 #[derive(Debug, Deserialize)]
@@ -347,11 +348,13 @@ mod tests {
 
     #[test]
     fn hello_v2_fields_parse() {
-        let v2 = br#"{"type":"hello","protocol":2,"nickname":"Bob","mod_version":"0.0.5","mod_sha256":"ab","game_version":"1.10.7","packs":[1],"key":"0f","password":"a b#="}"#;
+        let v2 = br#"{"type":"hello","protocol":2,"nickname":"Bob","mod_version":"0.1.0","mod_sha256":"ab","game_version":"1.10.7","packs":[1],"key":"0f","password":"a b#="}"#;
         assert!(matches!(
             parse_client(v2).unwrap(),
             ClientMessage::Hello(x) if x.key == "0f" && x.password == "a b#="
         ));
+        let shown = format!("{:?}", parse_client(v2).unwrap());
+        assert!(!shown.contains("a b#="), "{shown}");
         let v1 = br#"{"type":"hello","protocol":1,"nickname":"Bob","mod_version":"0.0.3","mod_sha256":"ab","game_version":"1.10.7","packs":[1]}"#;
         assert!(matches!(
             parse_client(v1).unwrap(),

@@ -130,6 +130,8 @@ mod tests {
         PlayerInfo {
             nickname: nickname.into(),
             addr: SocketAddr::from((ip, 50000)),
+            ip: ip.into(),
+            key: String::new(),
             state,
         }
     }
@@ -220,7 +222,7 @@ mod tests {
         let players = Players::new(8);
         let (control, mut kicks) = unbounded_channel();
         players
-            .admit("Bob", SocketAddr::from(([10, 0, 0, 1], 1)), control)
+            .admit("Bob", SocketAddr::from(([10, 0, 0, 1], 1)), "k1", control)
             .unwrap();
         let reply = |line| reply(parse(line), &players, 8);
         assert_eq!(
@@ -239,7 +241,12 @@ mod tests {
         );
         let (control, mut kicks) = unbounded_channel();
         players
-            .admit("Jean Pierre", SocketAddr::from(([10, 0, 0, 2], 1)), control)
+            .admit(
+                "Jean Pierre",
+                SocketAddr::from(([10, 0, 0, 2], 1)),
+                "k2",
+                control,
+            )
             .unwrap();
         assert_eq!(
             reply("kick jean pierre bye").unwrap(),

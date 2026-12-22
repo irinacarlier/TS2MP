@@ -1,4 +1,4 @@
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use tokio::sync::mpsc::UnboundedSender;
@@ -23,6 +23,9 @@ pub enum Control {
 pub struct PlayerInfo {
     pub nickname: String,
     pub addr: SocketAddr,
+    pub ip: IpAddr,
+    /// The public key, as lowercase hex.
+    pub key: String,
     pub state: PlayerState,
 }
 
@@ -67,14 +70,20 @@ impl Players {
         }
     }
 
+    /// Refused with `nickname` when the nickname, or the key, is already connected.
     pub fn admit(
         &self,
         nickname: &str,
         addr: SocketAddr,
+        key: &str,
         control: UnboundedSender<Control>,
     ) -> Result<PlayerId, &'static str> {
         let mut roster = self.roster();
-        if roster.players.iter().any(|p| p.is_named(nickname)) {
+        if roster
+            .players
+            .iter()
+            .any(|p| p.is_named(nickname) || p.info.key == key)
+        {
             return Err("nickname");
         }
         if roster.players.len() >= self.max {
@@ -86,6 +95,8 @@ impl Players {
         let info = PlayerInfo {
             nickname: nickname.to_owned(),
             addr,
+            ip: addr.ip(),
+            key: key.to_owned(),
             state,
         };
         roster.players.push(Player { id, info, control });
@@ -123,6 +134,23 @@ impl Players {
         found.is_some()
     }
 
+    pub fn find_by_key(&self, key: &str) -> Option<PlayerInfo> {
+        self.roster()
+            .players
+            .iter()
+            .find(|p| p.info.key == key)
+            .map(|p| p.info.clone())
+    }
+
+    pub fn kick_key(&self, key: &str, reason: &str, text: Option<String>) -> bool {
+        let roster = self.roster();
+        let found = roster.players.iter().find(|p| p.info.key == key);
+        if let Some(player) = found {
+            player.kick(reason, text);
+        }
+        found.is_some()
+    }
+
     pub fn kick_all(&self, reason: &str) {
         for player in &self.roster().players {
             player.kick(reason, None);
@@ -147,6 +175,35 @@ mod tests {
         unbounded_channel().0
     }
 
+    fn fresh_key() -> String {
+        static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        format!(
+            "key{}",
+            LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )
+    }
+
+    #[test]
+    fn same_key_twice_is_refused_as_nickname() {
+        let p = Players::new(4);
+        p.admit("Bob", addr(), "k1", tx()).unwrap();
+        assert_eq!(p.admit("Alice", addr(), "k1", tx()), Err("nickname"));
+        assert_eq!(p.count(), 1);
+        p.admit("Alice", addr(), "k2", tx()).unwrap();
+    }
+
+    #[test]
+    fn find_and_kick_by_key() {
+        let p = Players::new(4);
+        let (t, mut r) = unbounded_channel();
+        p.admit("Bob", addr(), "k1", t).unwrap();
+        assert_eq!(p.find_by_key("k1").unwrap().nickname, "Bob");
+        assert!(p.find_by_key("k2").is_none());
+        assert!(p.kick_key("k1", "banned", Some("griefing".into())));
+        assert_eq!(kick_of(&mut r), ("banned".into(), Some("griefing".into())));
+        assert!(!p.kick_key("k2", "banned", None));
+    }
+
     fn kick_of(r: &mut UnboundedReceiver<Control>) -> (String, Option<String>) {
         let Control::Kick { reason, text } = r.try_recv().unwrap();
         (reason, text)
@@ -155,28 +212,31 @@ mod tests {
     #[test]
     fn duplicate_nickname_ignores_case_then_full() {
         let p = Players::new(2);
-        p.admit("Élodie", addr(), tx()).unwrap();
-        assert_eq!(p.admit("élodie", addr(), tx()), Err("nickname"));
-        p.admit("Bob", addr(), tx()).unwrap();
-        assert_eq!(p.admit("Carol", addr(), tx()), Err("full"));
-        assert_eq!(p.admit("BOB", addr(), tx()), Err("nickname"));
+        p.admit("Élodie", addr(), &fresh_key(), tx()).unwrap();
+        assert_eq!(
+            p.admit("élodie", addr(), &fresh_key(), tx()),
+            Err("nickname")
+        );
+        p.admit("Bob", addr(), &fresh_key(), tx()).unwrap();
+        assert_eq!(p.admit("Carol", addr(), &fresh_key(), tx()), Err("full"));
+        assert_eq!(p.admit("BOB", addr(), &fresh_key(), tx()), Err("nickname"));
     }
 
     #[test]
     fn remove_frees_slot_and_name() {
         let p = Players::new(1);
-        let id = p.admit("Bob", addr(), tx()).unwrap();
+        let id = p.admit("Bob", addr(), &fresh_key(), tx()).unwrap();
         assert_eq!(id, 1);
         p.remove(id);
         assert_eq!(p.count(), 0);
-        assert_eq!(p.admit("bob", addr(), tx()), Ok(2));
+        assert_eq!(p.admit("bob", addr(), &fresh_key(), tx()), Ok(2));
     }
 
     #[test]
     fn list_is_ordered_and_follows_state_across_clones() {
         let p = Players::new(4);
-        let bob = p.admit("Bob", addr(), tx()).unwrap();
-        p.clone().admit("Alice", addr(), tx()).unwrap();
+        let bob = p.admit("Bob", addr(), "kb", tx()).unwrap();
+        p.clone().admit("Alice", addr(), "ka", tx()).unwrap();
         p.set_state(bob, PlayerState::Playing);
         p.set_state(99, PlayerState::Playing);
         p.remove(99);
@@ -187,11 +247,15 @@ mod tests {
                 PlayerInfo {
                     nickname: "Bob".into(),
                     addr: addr(),
+                    ip: addr().ip(),
+                    key: "kb".into(),
                     state: PlayerState::Playing
                 },
                 PlayerInfo {
                     nickname: "Alice".into(),
                     addr: addr(),
+                    ip: addr().ip(),
+                    key: "ka".into(),
                     state: PlayerState::Downloading { sent: 0, total: 0 },
                 },
             ]
@@ -202,7 +266,7 @@ mod tests {
     fn kick_sends_control() {
         let p = Players::new(4);
         let (t, mut r) = unbounded_channel();
-        p.admit("Bob", addr(), t).unwrap();
+        p.admit("Bob", addr(), &fresh_key(), t).unwrap();
         assert!(p.kick("BOB", Some("bye".into())));
         assert_eq!(kick_of(&mut r), ("admin".into(), Some("bye".into())));
         assert!(!p.kick("nobody", None));
@@ -212,9 +276,9 @@ mod tests {
     #[test]
     fn kick_all_reaches_everyone_even_past_a_closed_session() {
         let p = Players::new(4);
-        p.admit("Gone", addr(), tx()).unwrap();
+        p.admit("Gone", addr(), &fresh_key(), tx()).unwrap();
         let (t, mut r) = unbounded_channel();
-        p.admit("Bob", addr(), t).unwrap();
+        p.admit("Bob", addr(), &fresh_key(), t).unwrap();
         p.kick_all("shutdown");
         assert_eq!(kick_of(&mut r), ("shutdown".into(), None));
         assert!(p.kick("gone", None));

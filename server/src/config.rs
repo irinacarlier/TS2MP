@@ -3,6 +3,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use crate::auth::Password;
 use crate::packs::sanitize_disabled;
 
 const KEYS: [&str; 9] = [
@@ -53,7 +54,7 @@ pub struct Config {
     pub name: String,
     pub port: u16,
     pub max_players: usize,
-    pub password: String,
+    pub password: Password,
     pub game_version: String,
     pub disabled_packs: Vec<u8>,
     pub neighborhoods: PathBuf,
@@ -86,7 +87,7 @@ pub fn parse(text: &str, base_dir: &Path) -> Result<(Config, Vec<String>), Strin
     })?;
     let password = setting(&settings, "password", "", |v| {
         if v.chars().count() <= 64 {
-            Ok(v.to_string())
+            Ok(Password::from(v))
         } else {
             Err("password must be at most 64 characters")
         }
@@ -340,6 +341,7 @@ mod tests {
         let t = "game_version = 1.10.7\n  password = a b#c=d é  \n";
         let (c, w) = parse(t, Path::new(".")).unwrap();
         assert_eq!(c.password, "a b#c=d é");
+        assert!(!format!("{c:?}").contains("b#c"));
         assert!(w.is_empty());
     }
 

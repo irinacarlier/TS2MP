@@ -8,6 +8,8 @@ use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
+use crate::auth::PasswordLimiter;
+use crate::bans::{Bans, RecentPlayers};
 use crate::checks::CheckContext;
 use crate::config::Config;
 use crate::discovery::{self, DiscoveryInfo};
@@ -30,6 +32,9 @@ const NOTSENT_LOWAT: u32 = 128 * 1024;
 pub struct Timeouts {
     pub hello: Duration,
     pub silence: Duration,
+    /// Wrong passwords are counted over this window, and an address that sent too many is
+    /// refused for as long.
+    pub password_window: Duration,
 }
 
 impl Default for Timeouts {
@@ -37,6 +42,7 @@ impl Default for Timeouts {
         Self {
             hello: Duration::from_secs(10),
             silence: Duration::from_secs(15),
+            password_window: Duration::from_secs(60),
         }
     }
 }
@@ -49,12 +55,15 @@ pub struct ServerOptions {
     pub timeouts: Timeouts,
     /// SO_SNDBUF of each game connection; `None`: the system default.
     pub send_buffer: Option<usize>,
+    pub bans: Bans,
 }
 
 pub struct Server {
     tcp_port: u16,
     udp_port: Option<u16>,
     players: Players,
+    bans: Arc<Mutex<Bans>>,
+    recent_players: Arc<Mutex<RecentPlayers>>,
     hood_summary: (usize, u64),
     neighborhoods: usize,
     shutdown: watch::Sender<bool>,
@@ -97,6 +106,8 @@ impl Server {
             disabled_packs: config.disabled_packs.clone(),
             password: !config.password.is_empty(),
         };
+        let bans = Arc::new(Mutex::new(opts.bans));
+        let recent_players = Arc::default();
         let shared = Arc::new(Shared {
             server_name: config.name,
             checks: CheckContext {
@@ -106,6 +117,10 @@ impl Server {
             },
             hood,
             players: players.clone(),
+            bans: Arc::clone(&bans),
+            recent_players: Arc::clone(&recent_players),
+            password: config.password,
+            password_failures: Mutex::new(PasswordLimiter::new(opts.timeouts.password_window)),
             timeouts: opts.timeouts,
             unadmitted_log: Mutex::new(Throttle::new(THROTTLED_LOG_EVERY)),
         });
@@ -123,6 +138,8 @@ impl Server {
             tcp_port,
             udp_port,
             players,
+            bans,
+            recent_players,
             hood_summary,
             neighborhoods,
             shutdown,
@@ -142,6 +159,15 @@ impl Server {
 
     pub fn players(&self) -> Players {
         self.players.clone()
+    }
+
+    pub fn bans(&self) -> Arc<Mutex<Bans>> {
+        Arc::clone(&self.bans)
+    }
+
+    /// The last players admitted, for banning one who has left.
+    pub fn recent_players(&self) -> Arc<Mutex<RecentPlayers>> {
+        Arc::clone(&self.recent_players)
     }
 
     /// Files and bytes served.

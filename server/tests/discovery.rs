@@ -36,7 +36,10 @@ async fn udp_reply_counts_players() {
     let reply = discover(&socket, udp_port).await;
     assert_eq!(reply["players"], 1);
     assert_eq!(reply["port"], s.tcp_port());
-    assert_eq!(reply["mod_version"], "0.0.3");
+    assert_eq!(
+        reply["mod_version"],
+        ts2mp_server::identity::ACCEPTED_MOD_VERSION
+    );
     assert_eq!(reply["disabled_packs"], serde_json::json!([1, 4]));
     assert_eq!(reply["password"], false);
 }

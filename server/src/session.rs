@@ -11,14 +11,16 @@ use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::sync::{mpsc, watch};
 
-use crate::checks::{CheckContext, check_hello};
+use crate::auth::{self, Password, PasswordLimiter};
+use crate::bans::{Bans, RecentPlayers};
+use crate::checks::{CheckContext, check_client, check_player};
 use crate::hood::Hood;
 use crate::log::{self, Throttle, sanitize_for_log};
 use crate::players::{Control, PlayerId, PlayerState, Players};
 use crate::protocol::{
     ClientMessage, Frame, FrameDecoder, GetItem, Hello, MAX_DATA, MAX_JSON, MAX_JSON_BEFORE_HELLO,
-    ProtocolError, encode_data_header, encode_json, msg_file_error, msg_kick, msg_manifest,
-    msg_pong, msg_welcome, parse_client,
+    ProtocolError, encode_data_header, encode_json, msg_challenge, msg_file_error, msg_kick,
+    msg_manifest, msg_pong, msg_welcome, parse_client,
 };
 use crate::server::{PendingSlot, Timeouts};
 
@@ -42,6 +44,11 @@ pub(crate) struct Shared {
     pub checks: CheckContext,
     pub hood: Hood,
     pub players: Players,
+    pub bans: Arc<Mutex<Bans>>,
+    pub recent_players: Arc<Mutex<RecentPlayers>>,
+    /// Empty: anyone may join.
+    pub password: Password,
+    pub password_failures: Mutex<PasswordLimiter>,
     pub timeouts: Timeouts,
     /// For the connections that are never admitted.
     pub unadmitted_log: Mutex<Throttle>,
@@ -102,22 +109,34 @@ pub(crate) async fn run(
     let (read, mut write) = stream.into_split();
     let mut reader = Reader::new(read);
     let (control_tx, control) = mpsc::unbounded_channel();
-    let admitted = admit(&mut reader, addr, &shared, &mut stopping, control_tx).await;
+    let admitted = admit(
+        &mut reader,
+        &mut write,
+        addr,
+        &shared,
+        &mut stopping,
+        control_tx,
+    )
+    .await;
     let mut pending = Some(pending);
     let mut who = None;
     let mut unsent = Vec::new();
     let mut linger = SHORT_LINGER;
     let end = match admitted {
         Err(end) => end,
-        Ok((id, nickname)) => {
+        Ok(Admitted {
+            id,
+            nickname,
+            fingerprint,
+        }) => {
             let admission = Admission {
                 id,
                 players: shared.players.clone(),
             };
             pending = None;
-            log::line(&format!("{addr} connected"));
             reader.decoder.set_max_json(MAX_JSON);
             let name = who.insert(format!("{addr} {}", sanitize_for_log(&nickname)));
+            log::line(&format!("{name} [{fingerprint}] connected"));
             let (out_tx, out_rx) = mpsc::channel(QUEUE);
             let activity = Activity::new();
             let mut writer = Writer {
@@ -179,27 +198,124 @@ pub(crate) async fn run(
     drop(pending);
 }
 
+struct Admitted {
+    id: PlayerId,
+    nickname: String,
+    fingerprint: String,
+}
+
 async fn admit(
     reader: &mut Reader,
+    write: &mut OwnedWriteHalf,
     addr: SocketAddr,
     shared: &Shared,
     stopping: &mut watch::Receiver<bool>,
     control: mpsc::UnboundedSender<Control>,
-) -> Result<(PlayerId, String), End> {
-    let hello = tokio::select! {
-        hello = tokio::time::timeout(shared.timeouts.hello, wait_hello(reader)) => match hello {
-            Ok(hello) => hello?,
-            Err(_) => return Err(End::close("no hello")),
-        },
-        () = stopped(stopping) => return Err(shutdown_kick()),
+) -> Result<Admitted, End> {
+    let deadline = tokio::time::Instant::now() + shared.timeouts.hello;
+    let hello = before(
+        deadline,
+        stopping,
+        End::close("no hello"),
+        wait_hello(reader),
+    )
+    .await?;
+    let detail = |reason| refusal_detail(reason, &hello, &shared.checks);
+    let key = check_client(&hello, &shared.checks)
+        .map_err(|reason| End::kick(reason, None, detail(reason)))?;
+
+    let nonce = auth::new_nonce();
+    let sent = tokio::time::timeout_at(deadline, write.write_all(&msg_challenge(&nonce))).await;
+    if !matches!(sent, Ok(Ok(()))) {
+        return Err(End::close("cannot send the challenge"));
+    }
+    let signature = before(
+        deadline,
+        stopping,
+        identity_kick("no proof"),
+        wait_proof(reader),
+    )
+    .await?;
+    if !auth::verify_proof(&key, &nonce, &signature) {
+        return Err(identity_kick("wrong proof"));
+    }
+
+    let fingerprint = auth::fingerprint(&key);
+    let refuse = |reason: &'static str, text: Option<String>, detail: String| {
+        End::kick(
+            reason,
+            text,
+            format!("[{fingerprint}] {detail}").trim_end().to_owned(),
+        )
     };
-    let refuse = |reason| End::kick(reason, None, refusal_detail(reason, &hello, &shared.checks));
-    let nickname = check_hello(&hello, &shared.checks).map_err(refuse)?;
+    let ip = addr.ip();
+    let ban_reason = shared
+        .bans
+        .lock()
+        .expect("bans lock poisoned")
+        .find(&hello.key, ip)
+        .map(|ban| ban.reason.clone());
+    if let Some(reason) = ban_reason {
+        let text = (!reason.is_empty()).then_some(reason);
+        return Err(refuse("banned", text, String::new()));
+    }
+    if !shared.password.is_empty() {
+        let now = Instant::now();
+        let mut failures = shared
+            .password_failures
+            .lock()
+            .expect("password failures lock poisoned");
+        if failures.is_blocked(ip, now) {
+            return Err(refuse("password", None, "too many wrong passwords".into()));
+        }
+        if !shared.password.accepts(&hello.password) {
+            failures.failed(ip, now);
+            return Err(refuse("password", None, "wrong password".into()));
+        }
+    }
+    let nickname = check_player(&hello, &shared.checks)
+        .map_err(|reason| refuse(reason, None, detail(reason)))?;
     let id = shared
         .players
-        .admit(&nickname, addr, control)
-        .map_err(refuse)?;
-    Ok((id, nickname))
+        .admit(&nickname, addr, &hello.key, control)
+        .map_err(|reason| refuse(reason, None, detail(reason)))?;
+    shared
+        .recent_players
+        .lock()
+        .expect("recent players lock poisoned")
+        .note(&hello.key, &nickname, ip);
+    Ok(Admitted {
+        id,
+        nickname,
+        fingerprint,
+    })
+}
+
+/// `step`, unless the server stops or `deadline` passes first (then `late`).
+async fn before<T>(
+    deadline: tokio::time::Instant,
+    stopping: &mut watch::Receiver<bool>,
+    late: End,
+    step: impl Future<Output = Result<T, End>>,
+) -> Result<T, End> {
+    tokio::select! {
+        done = tokio::time::timeout_at(deadline, step) => done.unwrap_or(Err(late)),
+        () = stopped(stopping) => Err(shutdown_kick()),
+    }
+}
+
+fn identity_kick(detail: &str) -> End {
+    End::kick("identity", None, detail.to_owned())
+}
+
+async fn wait_proof(reader: &mut Reader) -> Result<String, End> {
+    match reader.next().await? {
+        Frame::Json(json) => match parse_client(&json) {
+            Ok(ClientMessage::Proof(signature)) => Ok(signature),
+            _ => Err(identity_kick("message instead of proof")),
+        },
+        Frame::Data { .. } => Err(identity_kick("data frame instead of proof")),
+    }
 }
 
 async fn wait_hello(reader: &mut Reader) -> Result<Hello, End> {

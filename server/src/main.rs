@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use ts2mp_server::announce::{self, Announcer, Registry};
+use ts2mp_server::bans::Bans;
 use ts2mp_server::identity::{ACCEPTED_MOD_VERSION, SERVER_VERSION};
 use ts2mp_server::server::{Server, ServerOptions, Timeouts};
 use ts2mp_server::{config, console, discovery, log};
@@ -44,6 +45,7 @@ async fn run(dir: &Path) -> Result<(), String> {
         );
     };
     config_warnings.iter().for_each(|w| warn(w));
+    let bans = Bans::load(&dir.join("bans.json"))?;
 
     let (port, max_players, dev_mode, announce) = (
         config.port,
@@ -57,6 +59,7 @@ async fn run(dir: &Path) -> Result<(), String> {
         udp_addr: Some(SocketAddr::from((Ipv4Addr::UNSPECIFIED, discovery::PORT))),
         timeouts: Timeouts::default(),
         send_buffer: Some(SEND_BUFFER),
+        bans,
     };
     let started = Instant::now();
     let (server, warnings) = Server::start(options).await?;

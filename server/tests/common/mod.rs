@@ -12,6 +12,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
 use ts2mp_server::auth::{self, PROOF_PREFIX};
+use ts2mp_server::bans::Bans;
 use ts2mp_server::config;
 use ts2mp_server::identity::{ACCEPTED_MOD_SHA256, ACCEPTED_MOD_VERSION};
 use ts2mp_server::packs::expected_packs;
@@ -47,6 +48,7 @@ pub async fn start_server(
         udp_addr: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
         timeouts,
         send_buffer: Some(SEND_BUFFER),
+        bans: Bans::load(&dir.path().join("bans.json")).unwrap(),
     };
     let (server, _) = Server::start(options).await.unwrap();
     let port = server.tcp_port();
@@ -67,6 +69,8 @@ pub struct Client {
     pace: Option<Pace>,
     /// Speak protocol 2: send the key in hello and answer challenges.
     pub v2: bool,
+    /// With `v2`, answer each challenge in `next_frame` instead of returning it.
+    pub answer_challenges: bool,
     pub key: SigningKey,
 }
 
@@ -114,7 +118,8 @@ impl Client {
             packs,
             buffer: vec![0; READ_BUFFER],
             pace: None,
-            v2: false,
+            v2: true,
+            answer_challenges: true,
             key: SigningKey::from_bytes(&auth::new_nonce()),
         }
     }
@@ -174,6 +179,36 @@ impl Client {
         json!({"type": "proof", "signature": hex(&self.key.sign(&message).to_bytes())})
     }
 
+    /// The public key, as sent in hello.
+    pub fn key_hex(&self) -> String {
+        hex(self.key.verifying_key().as_bytes())
+    }
+
+    /// Sends the hello, stops answering challenges and returns the nonce of the challenge.
+    pub async fn hello_until_challenge(&mut self, edit: impl FnOnce(&mut Value)) -> String {
+        self.answer_challenges = false;
+        self.hello_with(edit).await;
+        let challenge = self.recv_type("challenge").await;
+        challenge["nonce"].as_str().unwrap().to_owned()
+    }
+
+    /// Whether the server sent nothing, and did not close, within `wait`.
+    pub async fn is_silent_for(&mut self, wait: Duration) -> bool {
+        if !self.frames.is_empty() {
+            return false;
+        }
+        let read = tokio::time::timeout(wait, self.stream.read(&mut self.buffer)).await;
+        match read {
+            Err(_) => true,
+            Ok(Ok(n)) if n > 0 => {
+                let frames = self.decoder.feed(&self.buffer[..n]).expect("bad frame");
+                self.frames.extend(frames);
+                false
+            }
+            Ok(_) => false,
+        }
+    }
+
     /// Sends each chunk `every` apart; `false` as soon as the server closed the connection.
     pub async fn send_slowly(
         &mut self,
@@ -204,7 +239,7 @@ impl Client {
     pub async fn next_frame(&mut self) -> Option<Frame> {
         loop {
             if let Some(frame) = self.frames.pop_front() {
-                if self.v2 && self.answer_challenge(&frame).await {
+                if self.v2 && self.answer_challenges && self.answer_challenge(&frame).await {
                     continue;
                 }
                 return Some(frame);
