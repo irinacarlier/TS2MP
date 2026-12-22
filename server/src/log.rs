@@ -31,14 +31,15 @@ impl Queue {
     }
 
     fn push(&self, line: String) {
-        let dropped = self.dropped.load(Ordering::Relaxed);
-        if dropped > 0 {
-            let notice = stamped(&format!("{dropped} log lines dropped"));
-            if self.sender.try_send(Message::Line(notice)).is_err() {
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-                return;
-            }
-            self.dropped.fetch_sub(dropped, Ordering::Relaxed);
+        let dropped = self.dropped.swap(0, Ordering::Relaxed);
+        if dropped > 0
+            && self
+                .sender
+                .try_send(Message::Line(dropped_notice(dropped)))
+                .is_err()
+        {
+            self.dropped.fetch_add(dropped + 1, Ordering::Relaxed);
+            return;
         }
         if let Err(TrySendError::Full(_)) = self.sender.try_send(Message::Line(line)) {
             self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -46,11 +47,19 @@ impl Queue {
     }
 
     fn flush(&self) {
+        let dropped = self.dropped.swap(0, Ordering::Relaxed);
+        if dropped > 0 {
+            let _ = self.sender.send(Message::Line(dropped_notice(dropped)));
+        }
         let (done, written) = mpsc::channel();
         if self.sender.send(Message::Flush(done)).is_ok() {
             let _ = written.recv();
         }
     }
+}
+
+fn dropped_notice(count: u64) -> String {
+    stamped(&format!("{count} log lines dropped"))
 }
 
 static WRITER: OnceLock<Queue> = OnceLock::new();
@@ -314,6 +323,52 @@ mod tests {
         assert_eq!(next.len(), 2, "{next:?}");
         assert!(next[0].ends_with(" 3 log lines dropped\n"), "{}", next[0]);
         assert_eq!(next[1], "after\n");
+        assert_eq!(queue.dropped.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn lines_dropped_while_the_notice_cannot_be_queued_are_counted() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let queue = Queue::new(sender);
+        for n in 0..3 {
+            queue.push(format!("line {n}\n"));
+        }
+        assert_eq!(queue.dropped.load(Ordering::Relaxed), 2);
+        queue.push("still full\n".into());
+        assert_eq!(queue.dropped.load(Ordering::Relaxed), 3);
+        assert_eq!(text_of(receiver.try_recv().unwrap()), "line 0\n");
+        queue.push("after\n".into());
+        assert!(
+            text_of(receiver.try_recv().unwrap()).ends_with(" 3 log lines dropped\n"),
+            "notice not first"
+        );
+        assert_eq!(queue.dropped.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn flush_writes_the_dropped_notice_first() {
+        let (sender, receiver) = mpsc::sync_channel(1);
+        let queue = Queue::new(sender);
+        queue.push("kept\n".into());
+        queue.push("dropped\n".into());
+        let reader = thread::spawn(move || {
+            let mut lines = Vec::new();
+            for message in receiver {
+                match message {
+                    Message::Line(line) => lines.push(line),
+                    Message::Flush(done) => {
+                        let _ = done.send(());
+                        return lines;
+                    }
+                }
+            }
+            lines
+        });
+        queue.flush();
+        let lines = reader.join().unwrap();
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[0], "kept\n");
+        assert!(lines[1].ends_with(" 1 log lines dropped\n"), "{}", lines[1]);
         assert_eq!(queue.dropped.load(Ordering::Relaxed), 0);
     }
 
