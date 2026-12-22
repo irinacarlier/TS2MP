@@ -183,14 +183,14 @@ async fn messages_do_not_keep_a_stalled_reader() {
     let unknown = encode_json(&json!({"type": "x"}));
     while s.players().count() != 0 {
         assert!(
-            started.elapsed() < Duration::from_secs(4),
-            "still connected after 4 s"
+            started.elapsed() < Duration::from_secs(5),
+            "still connected after 5 s"
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
         let _ = c.try_send_raw(&unknown).await;
     }
     assert!(
-        started.elapsed() >= Duration::from_millis(900),
+        started.elapsed() >= Duration::from_millis(1900),
         "closed after {:?}",
         started.elapsed()
     );

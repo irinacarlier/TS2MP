@@ -23,6 +23,8 @@ const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 const MAX_PENDING: usize = 32;
 const MAX_PENDING_PER_IP: usize = 4;
 const THROTTLED_LOG_EVERY: Duration = Duration::from_secs(10);
+#[cfg(target_os = "linux")]
+const NOTSENT_LOWAT: u32 = 128 * 1024;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Timeouts {
@@ -253,13 +255,16 @@ async fn accept_loop(
                         drop(stream);
                         log::throttled(
                             &mut refused_log,
-                            &format!("{addr} refused: too many connections waiting for their hello"),
+                            &format!("{addr} refused: too many connections waiting for their hello or closing"),
                         );
                         continue;
                     };
                     if let Some(size) = send_buffer {
                         let _ = SockRef::from(&stream).set_send_buffer_size(size);
                     }
+                    // Linux reports a full socket writable only once about a third of its send buffer drained.
+                    #[cfg(target_os = "linux")]
+                    let _ = SockRef::from(&stream).set_tcp_notsent_lowat(NOTSENT_LOWAT);
                     let session = session::run(stream, addr, slot, shared.clone(), for_sessions.clone());
                     sessions.spawn(session);
                 }

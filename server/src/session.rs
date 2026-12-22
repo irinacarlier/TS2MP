@@ -27,7 +27,10 @@ const QUEUE: usize = 8;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
 const LIVENESS_EVERY: Duration = Duration::from_secs(1);
 // Lets the client read the kick before the socket is dropped: closing with unread input sends a reset.
-const LINGER: Duration = Duration::from_secs(1);
+const LINGER: Duration = Duration::from_secs(3);
+const SHORT_LINGER: Duration = Duration::from_secs(1);
+const KICK_STALL: Duration = Duration::from_secs(3);
+const SHUTDOWN: &str = "shutdown";
 const DATA_HEADER: usize = 9;
 // Windows takes a whole non-blocking send, however large, while its send backlog has room: bounded
 // pieces keep the bytes the client has not received yet small, and each accepted piece shows progress.
@@ -103,6 +106,7 @@ pub(crate) async fn run(
     let mut pending = Some(pending);
     let mut who = None;
     let mut unsent = Vec::new();
+    let mut linger = SHORT_LINGER;
     let end = match admitted {
         Err(end) => end,
         Ok((id, nickname)) => {
@@ -123,6 +127,7 @@ pub(crate) async fn run(
                     stopping,
                     activity: &activity,
                     unsent: Vec::new(),
+                    stalled: false,
                 },
                 shared: &shared,
                 id,
@@ -135,6 +140,9 @@ pub(crate) async fn run(
                 end = watchdog(&activity, shared.timeouts.silence) => end,
             };
             unsent = std::mem::take(&mut writer.sink.unsent);
+            if !writer.sink.stalled {
+                linger = LINGER;
+            }
             drop(admission);
             end
         }
@@ -155,7 +163,18 @@ pub(crate) async fn run(
         }
     }
     if let End::Kick { reason, text, .. } = &end {
-        kick_and_close(&mut write, &mut reader, &unsent, reason, text.as_deref()).await;
+        if reason == SHUTDOWN {
+            linger = SHORT_LINGER;
+        }
+        kick_and_close(
+            &mut write,
+            &mut reader,
+            &unsent,
+            linger,
+            reason,
+            text.as_deref(),
+        )
+        .await;
     }
     drop(pending);
 }
@@ -172,7 +191,7 @@ async fn admit(
             Ok(hello) => hello?,
             Err(_) => return Err(End::close("no hello")),
         },
-        () = stopped(stopping) => return Err(End::kick("shutdown", None, String::new())),
+        () = stopped(stopping) => return Err(shutdown_kick()),
     };
     let refuse = |reason| End::kick(reason, None, refusal_detail(reason, &hello, &shared.checks));
     let nickname = check_hello(&hello, &shared.checks).map_err(refuse)?;
@@ -315,7 +334,8 @@ impl Activity {
 
 // DLL 0.0.3 sends nothing while it receives data continuously (it pings only after 100 ms without
 // data), so an idle connection is dead only when nothing was received and no write completed for
-// `silence`. A send the system takes nothing of for `silence` ends it whatever is received.
+// `silence`. A send the system takes nothing of for twice `silence` ends it whatever is received:
+// Linux reports a full socket writable only once about a third of its send buffer drained.
 async fn watchdog(activity: &Activity, silence: Duration) -> End {
     let every = LIVENESS_EVERY
         .min(silence / 4)
@@ -325,7 +345,7 @@ async fn watchdog(activity: &Activity, silence: Duration) -> End {
     loop {
         ticks.tick().await;
         let stalled = activity.send_stalled();
-        if stalled > silence {
+        if stalled > silence * 2 {
             return End::close(format!("send stalled for {:.1} s", stalled.as_secs_f64()));
         }
         let idle = activity.idle();
@@ -339,11 +359,12 @@ async fn kick_and_close(
     write: &mut OwnedWriteHalf,
     reader: &mut Reader,
     unsent: &[u8],
+    linger: Duration,
     reason: &str,
     text: Option<&str>,
 ) {
     let frame = encode_json(&msg_kick(reason, text));
-    let _ = tokio::time::timeout(LINGER, async {
+    let _ = tokio::time::timeout(linger, async {
         if write.write_all(unsent).await.is_err()
             || write.write_all(&frame).await.is_err()
             || write.shutdown().await.is_err()
@@ -413,8 +434,9 @@ struct Sink<'a> {
     control: mpsc::UnboundedReceiver<Control>,
     stopping: watch::Receiver<bool>,
     activity: &'a Activity,
-    /// The rest of the frame a kick interrupted.
+    /// The rest of the frame a kick interrupted, and whether the system had stopped taking it.
     unsent: Vec<u8>,
+    stalled: bool,
 }
 
 impl Sink<'_> {
@@ -428,11 +450,11 @@ impl Sink<'_> {
             let written = tokio::select! {
                 biased;
                 control = self.control.recv() => {
-                    self.unsent = bytes.to_vec();
+                    self.interrupted(bytes);
                     break Err(control_end(control));
                 }
                 () = stopped(&mut self.stopping) => {
-                    self.unsent = bytes.to_vec();
+                    self.interrupted(bytes);
                     break Err(shutdown_kick());
                 }
                 written = self.half.write(piece) => written,
@@ -448,6 +470,11 @@ impl Sink<'_> {
         };
         self.activity.end_send();
         result
+    }
+
+    fn interrupted(&mut self, rest: &[u8]) {
+        self.unsent = rest.to_vec();
+        self.stalled = self.activity.send_stalled() >= KICK_STALL;
     }
 
     fn check_kick(&mut self) -> Result<(), End> {
@@ -582,5 +609,5 @@ fn admin_kick(reason: String, text: Option<String>) -> End {
 }
 
 fn shutdown_kick() -> End {
-    End::kick("shutdown", None, String::new())
+    End::kick(SHUTDOWN, None, String::new())
 }

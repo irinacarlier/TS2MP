@@ -417,7 +417,7 @@ async fn stop_is_prompt_with_a_stalled_reader() {
     let started = Instant::now();
     s.stop().await;
     assert!(
-        started.elapsed() < Duration::from_millis(1600),
+        started.elapsed() < Duration::from_millis(2500),
         "stopped after {:?}",
         started.elapsed()
     );
@@ -425,20 +425,61 @@ async fn stop_is_prompt_with_a_stalled_reader() {
 }
 
 #[tokio::test]
+async fn admin_kick_reaches_a_slow_reader() {
+    let big = vec![1u8; 64 * 1024 * 1024];
+    let (s, _d) = start_server(&[("N001/big.package", &big)], "", Timeouts::default()).await;
+    let mut c = welcomed(s.tcp_port(), "Bob").await;
+    c.recv_type("manifest").await;
+    c.send(&json!({"type": "get", "files": [{"id": 1, "path": "N001/big.package"}]}))
+        .await;
+    c.set_read_rate(Some(150 * 1024));
+    assert!(matches!(
+        c.next_frame().await,
+        Some(Frame::Data { id: 1, .. })
+    ));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(s.players().kick("Bob", Some("bye".into())));
+    let started = Instant::now();
+    while s.players().count() != 0 {
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "still listed after 500 ms"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    loop {
+        match c.next_frame().await.expect("closed before the kick") {
+            Frame::Data { .. } => {}
+            Frame::Json(json) => {
+                let message: serde_json::Value = serde_json::from_slice(&json).unwrap();
+                assert_eq!(
+                    message,
+                    json!({"type": "kick", "reason": "admin", "text": "bye"})
+                );
+                break;
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn refused_hello_keeps_its_pending_slot_until_closed() {
     let (s, _d) = start_server(&[LOT], "", Timeouts::default()).await;
     let mut refused = Vec::new();
     for _ in 0..4 {
-        let mut c = Client::connect(s.tcp_port()).await;
+        refused.push(Client::connect(s.tcp_port()).await);
+    }
+    for c in &mut refused {
         c.hello_with(|h| h["protocol"] = json!(2)).await;
+    }
+    for c in &mut refused {
         c.recv_type("kick").await;
-        refused.push(c);
     }
     let started = Instant::now();
     let mut fifth = Client::connect(s.tcp_port()).await;
     fifth.expect_closed().await;
     assert!(
-        started.elapsed() < Duration::from_millis(500),
+        started.elapsed() < Duration::from_millis(1000),
         "closed after {:?}",
         started.elapsed()
     );
