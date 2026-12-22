@@ -41,3 +41,19 @@ describe("mergeServers", () => {
     expect(out.map((x) => [x.name, x.online])).toEqual([["L", false], ["I", true], ["F", false]]);
   });
 });
+
+describe("mergeServers with default names", () => {
+  const def = (addr: string, players: number, online = false) => s("TS2MP server", 10, players, { addr, online });
+  it("a LAN server hides at most one internet server", () => {
+    const out = mergeServers([def("192.168.1.10:7777", 2)], [def("203.0.113.4:7777", 2, true), def("198.51.100.7:7777", 5, true)], []);
+    expect(out.map((x) => x.addr)).toEqual(["192.168.1.10:7777", "198.51.100.7:7777"]);
+  });
+  it("hides the internet entry whose live data match the LAN server", () => {
+    const out = mergeServers([def("192.168.1.10:7777", 5)], [def("203.0.113.4:7777", 2, true), def("198.51.100.7:7777", 5, true)], []);
+    expect(out.map((x) => x.addr)).toEqual(["192.168.1.10:7777", "203.0.113.4:7777"]);
+  });
+  it("the host's own server saved as a favorite by its public address shows once", () => {
+    expect(mergeServers([def("192.168.1.10:7777", 2)], [], [def("203.0.113.4:7777", 2)]).map((x) => x.addr)).toEqual(["192.168.1.10:7777"]);
+    expect(mergeServers([def("192.168.1.10:7777", 2)], [def("203.0.113.4:7777", 2, true)], [def("203.0.113.4:7777", 2)]).map((x) => x.addr)).toEqual(["192.168.1.10:7777"]);
+  });
+});
