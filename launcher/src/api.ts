@@ -11,6 +11,7 @@ export interface ServerInfo {
   mod_version: string;
   disabled_packs: number[];
   ping_ms: number;
+  online: boolean;
 }
 
 export interface Settings {
@@ -72,6 +73,8 @@ export const getState = () => invoke<AppState>("get_state");
 export const saveSettings = (settings: Settings) => invoke<void>("save_settings", { settings });
 export const pickGameDir = () => invoke<GameInfo | null>("pick_game_dir");
 export const discover = () => invoke<ServerInfo[]>("discover");
+/** Rejects with "RegistryUnavailable" when the online list cannot be read. */
+export const discoverOnline = () => invoke<ServerInfo[]>("discover_online");
 export const queryServer = (host: string) => invoke<ServerInfo | null>("query_server", { host });
 export const joinServer = (server: string, disabled: number[]) =>
   invoke<void>("join_server", { server, disabled });

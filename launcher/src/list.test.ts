@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { arrange } from "./list";
+import { arrange, mergeServers } from "./list";
 import type { ServerInfo } from "./api";
 
 const s = (name: string, ping: number, players = 1, over: Partial<ServerInfo> = {}): ServerInfo => ({
-  name, addr: `${name}:7777`, players, max_players: 8, game_version: "1.10.7", mod_version: "1.4.1", disabled_packs: [], ping_ms: ping, ...over,
+  name, addr: `${name}:7777`, players, max_players: 8, game_version: "1.10.7", mod_version: "1.4.1", disabled_packs: [], ping_ms: ping, online: false, ...over,
 });
 const me = { gameVersion: "1.10.7", modVersion: "1.4.1" };
 const list = [s("a", 50, 1), s("b", 10, 5), s("c", 30, 3, { mod_version: "0.1.0" })];
@@ -23,5 +23,21 @@ describe("arrange", () => {
     expect([r.total, r.compatible]).toEqual([3, 2]);
     const q = arrange(list, { favorites: [], query: "C:77", onlyCompatible: false, sort: { key: "ping", dir: "asc" }, me });
     expect(q.rows.map((x) => x.server.name)).toEqual(["c"]);
+  });
+});
+
+describe("mergeServers", () => {
+  const at = (name: string, addr: string, online = false) => s(name, 10, 1, { addr, online });
+  it("keeps two internet servers with the same default name and port", () => {
+    const out = mergeServers([], [at("TS2MP server", "203.0.113.4:7777", true), at("TS2MP server", "198.51.100.7:7777", true)], []);
+    expect(out.map((x) => x.addr)).toEqual(["203.0.113.4:7777", "198.51.100.7:7777"]);
+  });
+  it("shows the host's own server once, as LAN", () => {
+    const out = mergeServers([at("Home", "192.168.1.10:7777")], [at("Home", "203.0.113.4:7777", true)], []);
+    expect(out).toEqual([at("Home", "192.168.1.10:7777")]);
+  });
+  it("LAN, then internet, then favorites, one row per address", () => {
+    const out = mergeServers([at("L", "10.0.0.2:7777")], [at("I", "203.0.113.4:7777", true)], [at("I", "203.0.113.4:7777"), at("F", "198.51.100.9:7777")]);
+    expect(out.map((x) => [x.name, x.online])).toEqual([["L", false], ["I", true], ["F", false]]);
   });
 });

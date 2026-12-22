@@ -18,6 +18,7 @@ export const AlertIcon = () => <Svg size={16} width={2.8}><path d="M12 6.5v7M12 
 export const CheckIcon = () => <Svg size={16} width={2.8}><path d="m5.5 12.5 4 4 9-9" /></Svg>;
 export const InfoIcon = () => <Svg size={15} width={2.4}><circle cx="12" cy="12" r="9.5" /><path d="M12 11v6M12 7.5v.5" /></Svg>;
 export const JoinIcon = () => <Svg><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="m10 17 5-5-5-5" /><path d="M15 12H3" /></Svg>;
+export const GlobeIcon = () => <Svg size={14} width={2}><circle cx="12" cy="12" r="10" /><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10Z" /></Svg>;
 export const LockIcon = () => <Svg size={16} style={{ flex: "none" }}><rect width="18" height="11" x="3" y="11" rx="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></Svg>;
 export const NotesIcon = () => <Svg><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" /><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" /></Svg>;
 export const DownloadIcon = () => <Svg><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m7 10 5 5 5-5" /><path d="M12 15V3" /></Svg>;

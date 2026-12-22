@@ -3,7 +3,7 @@ import type { Me } from "../compat";
 import type { PackDto, ServerInfo } from "../api";
 import { arrange, type Row, type Sort, type SortKey } from "../list";
 import { t } from "../i18n";
-import { InfoIcon, JoinIcon, LockIcon, RefreshIcon, SearchIcon, SortIcon, StarIcon } from "../icons";
+import { GlobeIcon, InfoIcon, JoinIcon, LockIcon, RefreshIcon, SearchIcon, SortIcon, StarIcon } from "../icons";
 import { PackIcon } from "../components/PackIcon";
 import { packState, type PackState } from "../packState";
 
@@ -12,6 +12,7 @@ const COLUMNS = "minmax(0,1fr) 128px 66px 60px 60px 56px 24px";
 export function Servers(props: {
   servers: ServerInfo[];
   loading: boolean;
+  onlineUnavailable: boolean;
   packs: PackDto[];
   favorites: string[];
   me: Me;
@@ -140,6 +141,7 @@ export function Servers(props: {
             ))}
           </div>
         </div>
+        {props.onlineUnavailable && <p style={{ margin: "8px 0 0", fontSize: 13, fontWeight: 500, color: "#6A7C96" }}>{t("servers.onlineUnavailable")}</p>}
       </section>
 
       <form onSubmit={submit} style={{ flex: "none", display: "flex", alignItems: "center", gap: 12 }}>
@@ -207,7 +209,14 @@ function ServerRow(props: {
           <StarIcon fill={favorite ? "#4CC552" : "none"} />
         </button>
         <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-          <span className="d" style={{ fontSize: 16, letterSpacing: "-.2px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{s.name}</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+            <span className="d" style={{ fontSize: 16, letterSpacing: "-.2px", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{s.name}</span>
+            {s.online && (
+              <span role="img" aria-label={t("servers.online")} title={t("servers.online")} style={{ display: "grid", flex: "none", color: "#6F86A8" }}>
+                <GlobeIcon />
+              </span>
+            )}
+          </span>
           <span style={{ fontSize: 13, fontWeight: 500, color: "#4A6185", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", userSelect: "text" }}>{s.addr}</span>
         </div>
       </div>

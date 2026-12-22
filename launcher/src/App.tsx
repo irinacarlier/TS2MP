@@ -5,7 +5,7 @@ import type { AppState, GameError, PackDto, Release, ServerInfo, Settings as Set
 import { setLanguage, t, useLanguage } from "./i18n";
 import { CloseIcon, MinimizeIcon, ServersIcon, SettingsIcon } from "./icons";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { Row } from "./list";
+import { mergeServers, type Row } from "./list";
 import { confirmKey, compat } from "./compat";
 import { Servers } from "./screens/Servers";
 import { Settings } from "./screens/Settings";
@@ -25,18 +25,13 @@ const errorText = (e: unknown) => {
   return text === key ? t("error.unknown") : text;
 };
 
-function mergeServers(...lists: ServerInfo[][]): ServerInfo[] {
-  const byAddr = new Map<string, ServerInfo>();
-  for (const s of lists.flat()) if (!byAddr.has(s.addr)) byAddr.set(s.addr, s);
-  return [...byAddr.values()];
-}
-
 export default function App() {
   useLanguage();
   const [state, setState] = useState<AppState | null>(null);
   const [tab, setTab] = useState<Tab>("servers");
   const [servers, setServers] = useState<ServerInfo[]>([]);
   const [loading, setLoading] = useState(false);
+  const [onlineUnavailable, setOnlineUnavailable] = useState(false);
   const [gameRunning, setGameRunning] = useState(false);
   const [active, setActive] = useState<string | null>(null);
   const [notice, setNotice] = useState<NoticeData | null>(null);
@@ -56,16 +51,35 @@ export default function App() {
     return s;
   }, []);
 
+  const refreshId = useRef(0);
   const refresh = useCallback(async () => {
+    const id = ++refreshId.current;
+    const current = () => id === refreshId.current;
     setLoading(true);
-    try {
+    let lan: ServerInfo[] = [];
+    let online: ServerInfo[] = [];
+    let favs: ServerInfo[] = [];
+    const show = () => current() && setServers(mergeServers(lan, online, favs));
+    const local = (async () => {
+      lan = await api.discover();
+      show();
       const favorites = stateRef.current?.settings.favorites ?? [];
-      const lan = await api.discover();
       const missing = favorites.filter((f) => !lan.some((s) => s.addr === f));
-      const favs = (await Promise.all(missing.map((f) => api.queryServer(f)))).filter((s): s is ServerInfo => !!s);
-      setServers(mergeServers(lan, favs));
+      favs = (await Promise.all(missing.map((f) => api.queryServer(f)))).filter((s): s is ServerInfo => !!s);
+      show();
+    })();
+    const internet = api.discoverOnline().then(
+      (list) => {
+        online = list;
+        if (current()) setOnlineUnavailable(false);
+        show();
+      },
+      () => current() && setOnlineUnavailable(true),
+    );
+    try {
+      await Promise.all([local, internet]);
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }, []);
 
@@ -245,6 +259,7 @@ export default function App() {
               <Servers
                 servers={servers}
                 loading={loading}
+                onlineUnavailable={onlineUnavailable}
                 packs={state.packs}
                 favorites={state.settings.favorites}
                 me={me}

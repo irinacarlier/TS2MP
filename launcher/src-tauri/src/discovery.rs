@@ -20,6 +20,9 @@ pub struct ServerInfo {
     pub mod_version: String,
     pub disabled_packs: Vec<u8>,
     pub ping_ms: u32,
+    /// Found through the online list rather than on the local network.
+    #[serde(default)]
+    pub online: bool,
 }
 
 #[derive(Deserialize)]
@@ -57,6 +60,7 @@ pub fn parse_reply(bytes: &[u8], from: SocketAddr, rtt: Duration) -> Option<Serv
             .map(|n| n as u8)
             .collect(),
         ping_ms: (rtt.as_secs_f64() * 1000.0).round() as u32,
+        online: false,
     })
 }
 
@@ -129,6 +133,40 @@ fn dedupe(mut list: Vec<ServerInfo>) -> Vec<ServerInfo> {
         seen.insert((s.name.clone(), port.to_string(), s.game_version.clone(), s.mod_version.clone()))
     });
     list
+}
+
+/// Asks each listed host directly and keeps replies from listed addresses only. No name-based merge:
+/// two internet servers with the same name and port are different servers.
+pub async fn discover_online(ips: &[Ipv4Addr], timeout: Duration) -> Vec<ServerInfo> {
+    discover_hosts(ips, DISCOVERY_PORT, timeout).await
+}
+
+async fn discover_hosts(ips: &[Ipv4Addr], port: u16, timeout: Duration) -> Vec<ServerInfo> {
+    if ips.is_empty() {
+        return Vec::new();
+    }
+    let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await else { return Vec::new() };
+    let start = Instant::now();
+    for ip in ips {
+        let _ = sock.send_to(REQUEST, SocketAddr::from((*ip, port))).await;
+    }
+    let mut found: HashMap<String, ServerInfo> = HashMap::new();
+    let mut buf = [0u8; 2048];
+    while let Some(left) = timeout.checked_sub(start.elapsed()) {
+        match tokio::time::timeout(left, sock.recv_from(&mut buf)).await {
+            Ok(Ok((n, from))) => {
+                let listed = matches!(from.ip(), std::net::IpAddr::V4(v4) if ips.contains(&v4));
+                if let (true, Some(mut info)) = (listed, parse_reply(&buf[..n], from, start.elapsed())) {
+                    info.online = true;
+                    found.entry(info.addr.clone()).or_insert(info);
+                }
+            }
+            // On Windows an ICMP port-unreachable from one dead host surfaces as WSAECONNRESET: keep listening.
+            Ok(Err(_)) => continue,
+            Err(_) => break,
+        }
+    }
+    found.into_values().collect()
 }
 
 fn strip_port(host: &str) -> &str {
@@ -272,10 +310,47 @@ mod tests {
             mod_version: "1.4.1".into(),
             disabled_packs: vec![],
             ping_ms: ping,
+            online: false,
         };
         let out = dedupe(vec![mk("10.243.0.2:7777", "A", 3), mk("10.0.2.10:7777", "A", 1), mk("10.0.2.11:7777", "B", 5)]);
         let addrs: Vec<&str> = out.iter().map(|s| s.addr.as_str()).collect();
         assert_eq!(addrs, ["10.0.2.10:7777", "10.0.2.11:7777"]);
+    }
+
+    /// Answers one discovery request received on `ip:port`, sending the reply from `reply_from`.
+    async fn answer_once(ip: &str, port: u16, reply_from: &str) {
+        let sock = UdpSocket::bind((ip, port)).await.unwrap();
+        let out = UdpSocket::bind((reply_from, 0)).await.unwrap();
+        tokio::spawn(async move {
+            let mut buf = [0u8; 512];
+            let (_, peer) = sock.recv_from(&mut buf).await.unwrap();
+            out.send_to(SAMPLE.as_bytes(), peer).await.unwrap();
+        });
+    }
+
+    fn free_port() -> u16 {
+        std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    #[tokio::test]
+    async fn online_keeps_two_servers_with_same_name_and_port() {
+        let port = free_port();
+        answer_once("127.0.0.1", port, "127.0.0.1").await;
+        answer_once("127.0.0.2", port, "127.0.0.2").await;
+        let ips = ["127.0.0.1".parse().unwrap(), "127.0.0.2".parse().unwrap()];
+        let mut list = discover_hosts(&ips, port, Duration::from_millis(400)).await;
+        list.sort_by(|a, b| a.addr.cmp(&b.addr));
+        let addrs: Vec<&str> = list.iter().map(|s| s.addr.as_str()).collect();
+        assert_eq!(addrs, ["127.0.0.1:7777", "127.0.0.2:7777"]);
+        assert!(list.iter().all(|s| s.online));
+    }
+
+    #[tokio::test]
+    async fn online_ignores_replies_from_unlisted_addresses() {
+        let port = free_port();
+        answer_once("127.0.0.1", port, "127.0.0.3").await;
+        let list = discover_hosts(&["127.0.0.1".parse().unwrap()], port, Duration::from_millis(400)).await;
+        assert!(list.is_empty());
     }
 
     #[tokio::test]

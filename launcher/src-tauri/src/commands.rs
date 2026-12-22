@@ -9,6 +9,7 @@ use crate::game::{self, GameError, GameInfo};
 use crate::handoff::{HANDOFF_VERSION, Handoff};
 use crate::launch::{self, SysProbe};
 use crate::packs::{self, PACKS, REQUIRED};
+use crate::registry;
 use crate::settings::{self, Settings};
 use crate::updates::{self, Release};
 
@@ -121,6 +122,13 @@ pub async fn pick_game_dir(app: AppHandle) -> Result<Option<GameInfo>, GameError
 #[tauri::command]
 pub async fn discover() -> Vec<ServerInfo> {
     discovery::discover_lan(DISCOVER_TIMEOUT).await
+}
+
+/// Internet servers from the online list. Err("RegistryUnavailable") when the list cannot be read.
+#[tauri::command]
+pub async fn discover_online() -> Result<Vec<ServerInfo>, String> {
+    let ips = registry::fetch_list().await.ok_or_else(|| "RegistryUnavailable".to_string())?;
+    Ok(discovery::discover_online(&ips, DISCOVER_TIMEOUT).await)
 }
 
 #[tauri::command]

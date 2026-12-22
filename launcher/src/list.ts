@@ -27,3 +27,16 @@ export function arrange(
     .sort((a, b) => Number(b.favorite) - Number(a.favorite) || sign * (value(a) - value(b)) || a.server.name.localeCompare(b.server.name));
   return { rows, total: matching.length, compatible: matching.filter((r) => r.kind === "ok").length };
 }
+
+const port = (addr: string) => addr.slice(addr.lastIndexOf(":") + 1);
+const sameServer = (a: ServerInfo, b: ServerInfo) =>
+  a.name === b.name && port(a.addr) === port(b.addr) && a.game_version === b.game_version && a.mod_version === b.mod_version;
+
+/** One row per address: LAN first, then internet, then favorites. An internet server that is also on the LAN
+ *  (same name, port and versions, like the host's own server) shows once, as LAN. */
+export function mergeServers(lan: ServerInfo[], online: ServerInfo[], favorites: ServerInfo[]): ServerInfo[] {
+  const internet = online.filter((o) => !lan.some((l) => sameServer(l, o)));
+  const byAddr = new Map<string, ServerInfo>();
+  for (const s of [...lan, ...internet, ...favorites]) if (!byAddr.has(s.addr)) byAddr.set(s.addr, s);
+  return [...byAddr.values()];
+}

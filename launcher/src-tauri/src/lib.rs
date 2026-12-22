@@ -4,6 +4,7 @@ mod game;
 mod handoff;
 mod launch;
 mod packs;
+mod registry;
 mod settings;
 mod updates;
 
@@ -19,6 +20,7 @@ pub fn run() {
             commands::save_settings,
             commands::pick_game_dir,
             commands::discover,
+            commands::discover_online,
             commands::query_server,
             commands::join_server,
             commands::check_update,
