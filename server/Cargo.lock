@@ -1213,7 +1213,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "ts2mp-server"
-version = "0.0.5"
+version = "0.1.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
