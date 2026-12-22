@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use ts2mp_server::announce::{self, Announcer, Registry};
 use ts2mp_server::bans::Bans;
+use ts2mp_server::console::Console;
 use ts2mp_server::identity::{ACCEPTED_MOD_VERSION, SERVER_VERSION};
 use ts2mp_server::server::{Server, ServerOptions, Timeouts};
 use ts2mp_server::{config, console, discovery, log};
@@ -80,9 +81,15 @@ async fn run(dir: &Path) -> Result<(), String> {
         warn("dev_mode is on, the mod checksum is not checked");
     }
     let announcer = if announce { start_announcing() } else { None };
+    let console = Console {
+        players: server.players(),
+        max: max_players,
+        bans: server.bans(),
+        recent_players: server.recent_players(),
+    };
 
     tokio::select! {
-        () = console::run(server.players(), max_players) => {}
+        () = console::run(console) => {}
         () = interrupted() => {}
     }
     log::line("Stopping");

@@ -58,39 +58,41 @@ impl Bans {
             .or_else(|| self.list.iter().find(|ban| ban.ip == Some(ip)))
     }
 
-    /// Nothing changes when the file cannot be written.
+    /// The ban holds until the server stops even when the file cannot be written.
     pub fn add(&mut self, ban: Ban) -> Result<(), String> {
-        let mut list = self.list.clone();
-        list.push(ban);
-        self.replace(list)
+        self.list.push(ban);
+        self.write()
     }
 
-    /// Removes and returns every ban with this nickname or key fingerprint.
-    pub fn remove(&mut self, nickname_or_fingerprint: &str) -> Result<Vec<Ban>, String> {
+    /// Removes and returns every ban with this nickname or key fingerprint, with the outcome of
+    /// writing the file; they are removed until the server stops either way.
+    pub fn remove(&mut self, nickname_or_fingerprint: &str) -> (Vec<Ban>, Result<(), String>) {
         let wanted = fold(nickname_or_fingerprint);
-        let (removed, kept): (Vec<Ban>, Vec<Ban>) = self.list.iter().cloned().partition(|ban| {
-            fold(&ban.nickname) == wanted
-                || ban
-                    .key
-                    .as_deref()
-                    .and_then(auth::parse_key)
-                    .is_some_and(|key| auth::fingerprint(&key) == wanted)
-        });
-        if !removed.is_empty() {
-            self.replace(kept)?;
-        }
-        Ok(removed)
+        let (removed, kept): (Vec<Ban>, Vec<Ban>) =
+            std::mem::take(&mut self.list).into_iter().partition(|ban| {
+                fold(&ban.nickname) == wanted
+                    || ban
+                        .key
+                        .as_deref()
+                        .and_then(auth::parse_key)
+                        .is_some_and(|key| auth::fingerprint(&key) == wanted)
+            });
+        self.list = kept;
+        let written = if removed.is_empty() {
+            Ok(())
+        } else {
+            self.write()
+        };
+        (removed, written)
     }
 
     pub fn list(&self) -> &[Ban] {
         &self.list
     }
 
-    fn replace(&mut self, list: Vec<Ban>) -> Result<(), String> {
-        save(&self.path, &list)
-            .map_err(|error| format!("cannot write {}: {error}", self.path.display()))?;
-        self.list = list;
-        Ok(())
+    fn write(&self) -> Result<(), String> {
+        save(&self.path, &self.list)
+            .map_err(|error| format!("cannot write {}: {error}", self.path.display()))
     }
 }
 
@@ -170,6 +172,14 @@ impl RecentPlayers {
             .iter()
             .find(|(_, known, _)| fold(known) == name)
             .cloned()
+    }
+
+    /// Newest first.
+    pub fn nicknames(&self) -> Vec<String> {
+        self.players
+            .iter()
+            .map(|(_, nickname, _)| nickname.clone())
+            .collect()
     }
 }
 
@@ -286,17 +296,16 @@ mod tests {
             bans.add(ban(seed, nickname)).unwrap();
         }
 
-        assert!(bans.remove("nobody").unwrap().is_empty());
-        assert_eq!(
-            bans.remove(" BOB ").unwrap(),
-            [ban(2, "Bob"), ban(4, "bob")]
-        );
-        assert_eq!(
-            bans.remove(&fingerprint_of(3).to_uppercase()).unwrap(),
-            [ban(3, "Carol")]
-        );
+        let mut remove = |who: &str| {
+            let (removed, saved) = bans.remove(who);
+            saved.unwrap();
+            removed
+        };
+        assert!(remove("nobody").is_empty());
+        assert_eq!(remove(" BOB "), [ban(2, "Bob"), ban(4, "bob")]);
+        assert_eq!(remove(&fingerprint_of(3).to_uppercase()), [ban(3, "Carol")]);
         assert_eq!(Bans::load(&path).unwrap().list(), [ban(1, "Élodie")]);
-        assert_eq!(bans.remove("élodie").unwrap(), [ban(1, "Élodie")]);
+        assert_eq!(remove("élodie"), [ban(1, "Élodie")]);
         assert!(Bans::load(&path).unwrap().list().is_empty());
     }
 
@@ -322,11 +331,13 @@ mod tests {
 
         // A directory in the way of the temporary file makes the save fail.
         fs::create_dir(&tmp).unwrap();
-        let before = bans.list().to_vec();
         let error = bans.add(ban(3, "Carol")).unwrap_err();
         assert!(error.contains("bans.json"), "{error}");
-        assert!(bans.remove("Alice").unwrap_err().contains("bans.json"));
-        assert_eq!(bans.list(), before);
+        assert_eq!(bans.find(&key(3), ip(9)), Some(&ban(3, "Carol")));
+        let (removed, saved) = bans.remove("Alice");
+        assert_eq!(removed, [ban(1, "Alice")]);
+        assert!(saved.unwrap_err().contains("bans.json"));
+        assert!(bans.find(&key(1), ip(9)).is_none());
         assert_eq!(fs::read_to_string(&path).unwrap(), written);
     }
 

@@ -33,7 +33,16 @@ pub async fn start_server(
     cfg_extra: &str,
     timeouts: Timeouts,
 ) -> (Server, TempDir) {
-    let dir = tempfile::tempdir().unwrap();
+    start_server_in(tempfile::tempdir().unwrap(), hood, cfg_extra, timeouts).await
+}
+
+/// Starts a server on the folder of an earlier one, which keeps its neighborhoods and bans.
+pub async fn start_server_in(
+    dir: TempDir,
+    hood: &[(&str, &[u8])],
+    cfg_extra: &str,
+    timeouts: Timeouts,
+) -> (Server, TempDir) {
     for (path, content) in hood {
         let path = dir.path().join("Neighborhoods").join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

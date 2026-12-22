@@ -2,12 +2,13 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{Client, start_server};
+use common::{Client, start_server, start_server_in};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use ts2mp_server::auth;
 use ts2mp_server::bans::Ban;
+use ts2mp_server::console::Console;
 use ts2mp_server::packs::expected_packs;
 use ts2mp_server::protocol::{Frame, FrameDecoder, encode_json, msg_challenge, msg_welcome};
 use ts2mp_server::server::Timeouts;
@@ -806,4 +807,42 @@ async fn admitted_player_is_noted_in_recent_players() {
     assert_eq!(noted, Some((c.key_hex(), "Élodie".into(), LOCALHOST)));
     assert_eq!(s.players().list()[0].ip, LOCALHOST);
     assert!(s.recent_players().lock().unwrap().find("Bob").is_none());
+}
+
+fn console_of(s: &ts2mp_server::server::Server) -> Console {
+    Console {
+        players: s.players(),
+        max: 8,
+        bans: s.bans(),
+        recent_players: s.recent_players(),
+    }
+}
+
+#[tokio::test]
+async fn bans_survive_restart() {
+    let (s, dir) = start_server(&[LOT], "", Timeouts::default()).await;
+    let mut c = welcomed(s.tcp_port(), "Bob").await;
+    let reply = console_of(&s).execute("ban bob griefing").unwrap();
+    assert!(reply.ends_with("banned, kicked."), "{reply}");
+    let mut message = c.recv().await.unwrap();
+    if message["type"] == "manifest" {
+        message = c.recv().await.unwrap();
+    }
+    assert_eq!(
+        message,
+        json!({"type": "kick", "reason": "banned", "text": "griefing"})
+    );
+    c.expect_closed().await;
+    s.stop().await;
+
+    let (s, _dir) = start_server_in(dir, &[], "", Timeouts::default()).await;
+    let mut again = Client::connect(s.tcp_port()).await;
+    again.key = c.key.clone();
+    again.hello("Robert").await;
+    assert_eq!(
+        again.recv().await.unwrap(),
+        json!({"type": "kick", "reason": "banned", "text": "griefing"})
+    );
+    again.expect_closed().await;
+    welcomed(s.tcp_port(), "Bob").await;
 }

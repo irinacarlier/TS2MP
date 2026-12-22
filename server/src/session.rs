@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::convert::Infallible;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -249,14 +249,7 @@ async fn admit(
         )
     };
     let ip = addr.ip();
-    let ban_reason = shared
-        .bans
-        .lock()
-        .expect("bans lock poisoned")
-        .find(&hello.key, ip)
-        .map(|ban| ban.reason.clone());
-    if let Some(reason) = ban_reason {
-        let text = (!reason.is_empty()).then_some(reason);
+    if let Some(text) = ban_text(&shared.bans, &hello.key, ip) {
         return Err(refuse("banned", text, String::new()));
     }
     if !shared.password.is_empty() {
@@ -275,10 +268,18 @@ async fn admit(
     }
     let nickname = check_player(&hello, &shared.checks)
         .map_err(|reason| refuse(reason, None, detail(reason)))?;
-    let id = shared
-        .players
-        .admit(&nickname, addr, &hello.key, control)
-        .map_err(|reason| refuse(reason, None, detail(reason)))?;
+    let id = join(
+        &shared.players,
+        &shared.bans,
+        &nickname,
+        addr,
+        &hello.key,
+        control,
+    )
+    .map_err(|refusal| match refusal {
+        Refusal::Banned(text) => refuse("banned", text, String::new()),
+        Refusal::Other(reason) => refuse(reason, None, detail(reason)),
+    })?;
     shared
         .recent_players
         .lock()
@@ -289,6 +290,41 @@ async fn admit(
         nickname,
         fingerprint,
     })
+}
+
+#[derive(Debug, PartialEq)]
+enum Refusal {
+    /// With the host's reason, when set.
+    Banned(Option<String>),
+    Other(&'static str),
+}
+
+/// `Some` with the host's reason, when set, if the key or the address is banned.
+fn ban_text(bans: &Mutex<Bans>, key: &str, ip: IpAddr) -> Option<Option<String>> {
+    bans.lock()
+        .expect("bans lock poisoned")
+        .find(key, ip)
+        .map(|ban| (!ban.reason.is_empty()).then(|| ban.reason.clone()))
+}
+
+/// Enters the roster, then checks the bans again: the console bans a key before it kicks the
+/// connected players with it.
+fn join(
+    players: &Players,
+    bans: &Mutex<Bans>,
+    nickname: &str,
+    addr: SocketAddr,
+    key: &str,
+    control: mpsc::UnboundedSender<Control>,
+) -> Result<PlayerId, Refusal> {
+    let id = players
+        .admit(nickname, addr, key, control)
+        .map_err(Refusal::Other)?;
+    if let Some(text) = ban_text(bans, key, addr.ip()) {
+        players.remove(id);
+        return Err(Refusal::Banned(text));
+    }
+    Ok(id)
 }
 
 /// `step`, unless the server stops or `deadline` passes first (then `late`).
@@ -727,4 +763,51 @@ fn admin_kick(reason: String, text: Option<String>) -> End {
 
 fn shutdown_kick() -> End {
     End::kick(SHUTDOWN, None, String::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bans::Ban;
+    use ed25519_dalek::SigningKey;
+
+    fn key_hex(seed: u8) -> String {
+        SigningKey::from_bytes(&[seed; 32])
+            .verifying_key()
+            .as_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
+
+    #[test]
+    fn a_ban_landing_after_the_first_check_still_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let bans = Mutex::new(Bans::load(&dir.path().join("bans.json")).unwrap());
+        let players = Players::new(4);
+        let addr = SocketAddr::from(([10, 0, 0, 1], 5000));
+        let banned = key_hex(1);
+        bans.lock()
+            .unwrap()
+            .add(Ban {
+                key: Some(banned.clone()),
+                ip: None,
+                nickname: "Bob".into(),
+                reason: "griefing".into(),
+                date: "2026-12-22".into(),
+            })
+            .unwrap();
+        assert!(!players.kick_key(&banned, "banned", None));
+        let (control, _kicks) = mpsc::unbounded_channel();
+        let refused = join(&players, &bans, "Bob", addr, &banned, control).unwrap_err();
+        assert_eq!(refused, Refusal::Banned(Some("griefing".into())));
+        assert_eq!(players.count(), 0);
+
+        let (control, _kicks) = mpsc::unbounded_channel();
+        let other = key_hex(2);
+        assert!(join(&players, &bans, "Alice", addr, &other, control).is_ok());
+        let (control, _kicks) = mpsc::unbounded_channel();
+        let refused = join(&players, &bans, "alice", addr, &key_hex(3), control).unwrap_err();
+        assert_eq!(refused, Refusal::Other("nickname"));
+    }
 }
