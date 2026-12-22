@@ -45,6 +45,19 @@ To appear in the public server list of every launcher, set `announce = true` in 
 
 A neighborhood that needs a disabled pack is not sent. To change the neighborhoods, stop the server before replacing the `Neighborhoods` folder, then start it again.
 
+Players need mod 0.1.0; the launcher installs it.
+
+**Password.** Set `password` in `server.cfg` to ask for it from everyone who joins; leave it empty to keep the server open. It travels unencrypted, so never reuse a real password.
+
+**Bans.** A ban follows the player's PC, whatever nickname they pick next. Type these in the server console:
+
+- `ban <nickname> [reason]` bans a connected or recent player.
+- `ban-ip <nickname> [reason]` also bans their IP address.
+- `unban <nickname or fingerprint>` lifts a ban.
+- `bans` shows the bans, with each fingerprint.
+
+Bans are kept in `bans.json`, next to `server.cfg`. Only edit that file by hand while the server is stopped.
+
 ## Planned features
 
 Where the mod is heading. Ticked items already work; the list may change with your feedback.
