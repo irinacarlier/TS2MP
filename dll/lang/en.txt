@@ -1,0 +1,17 @@
+# English: reference file. Every key must exist here and in every other language file.
+box.title = The Sims 2™ Multiplayer
+box.ok = OK
+box.closing = The game will now close.
+kick.mod_version = Your version of the mod does not match the server's. Update it from the launcher.
+kick.game_version = Your version of the game does not match the server's.
+kick.packs = Your installed packs do not match the server's.
+kick.nickname = This nickname is invalid or already used on this server.
+kick.full = The server is full.
+kick.protocol = The server uses another version of the mod. Update it from the launcher.
+kick.admin = You were removed from the server.
+kick.unknown = The server closed the connection.
+net.unreachable = Cannot reach the server {}.
+net.lost = The connection to the server was lost.
+sync.failed = The neighborhoods could not be downloaded from the server.
+mod.unsupported_game = TS2MP does not work with this version of the game.
+loading.download = Downloading neighborhoods

@@ -1,0 +1,17 @@
+# Français
+box.title = The Sims 2™ Multiplayer
+box.ok = OK
+box.closing = Le jeu va maintenant se fermer.
+kick.mod_version = Ta version du mod ne correspond pas à celle du serveur. Mets-la à jour depuis le lanceur.
+kick.game_version = Ta version du jeu ne correspond pas à celle du serveur.
+kick.packs = Les packs installés ne correspondent pas à ceux du serveur.
+kick.nickname = Ce pseudo n'est pas valide ou est déjà utilisé sur ce serveur.
+kick.full = Le serveur est plein.
+kick.protocol = Le serveur utilise une autre version du mod. Mets-la à jour depuis le lanceur.
+kick.admin = Tu as été retiré du serveur.
+kick.unknown = Le serveur a fermé la connexion.
+net.unreachable = Impossible de joindre le serveur {}.
+net.lost = La connexion au serveur a été perdue.
+sync.failed = Les quartiers n'ont pas pu être téléchargés depuis le serveur.
+mod.unsupported_game = TS2MP ne fonctionne pas avec cette version du jeu.
+loading.download = Téléchargement des quartiers

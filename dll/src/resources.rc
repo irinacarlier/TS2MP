@@ -1,0 +1,5 @@
+LANG_EN RCDATA "../lang/en.txt"
+LANG_FR RCDATA "../lang/fr.txt"
+LANG_ES RCDATA "../lang/es.txt"
+LANG_DE RCDATA "../lang/de.txt"
+LOGO_PACKAGE RCDATA "../assets/TS2MP.package"

@@ -1,0 +1,13 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "x86",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "Win32",
+      "binaryDir": "${sourceDir}/build/x86"
+    }
+  ],
+  "buildPresets": [{ "name": "x86", "configurePreset": "x86" }],
+  "testPresets": [{ "name": "x86", "configurePreset": "x86", "output": { "outputOnFailure": true } }]
+}

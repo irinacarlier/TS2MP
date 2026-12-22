@@ -1,0 +1,3 @@
+LIBRARY TSAutomation
+EXPORTS
+    GZDllGetGZCOMDirector

@@ -1,0 +1,17 @@
+# Deutsch
+box.title = The Sims 2™ Multiplayer
+box.ok = OK
+box.closing = Das Spiel wird jetzt beendet.
+kick.mod_version = Deine Mod-Version stimmt nicht mit der des Servers überein. Aktualisiere sie im Launcher.
+kick.game_version = Deine Spielversion stimmt nicht mit der des Servers überein.
+kick.packs = Die installierten Packs stimmen nicht mit denen des Servers überein.
+kick.nickname = Dieser Spitzname ist ungültig oder wird auf diesem Server bereits verwendet.
+kick.full = Der Server ist voll.
+kick.protocol = Der Server verwendet eine andere Version der Mod. Aktualisiere sie im Launcher.
+kick.admin = Du wurdest vom Server entfernt.
+kick.unknown = Der Server hat die Verbindung getrennt.
+net.unreachable = Der Server {} ist nicht erreichbar.
+net.lost = Die Verbindung zum Server wurde unterbrochen.
+sync.failed = Die Nachbarschaften konnten nicht vom Server heruntergeladen werden.
+mod.unsupported_game = TS2MP funktioniert nicht mit dieser Spielversion.
+loading.download = Nachbarschaften werden heruntergeladen
