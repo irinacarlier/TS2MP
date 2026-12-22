@@ -42,7 +42,7 @@ namespace {
             if (ppv) *ppv = nullptr;
             return false;
         }
-        bool CanUnloadNow() override { return refs_ == 0; }
+        bool CanUnloadNow() override { return false; }
         bool OnUnload() override { return true; }
         uint32_t RefCount() override { return refs_; }
         uint32_t RemoveRef() override { return refs_ ? --refs_ : 0; }

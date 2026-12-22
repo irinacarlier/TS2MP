@@ -218,3 +218,68 @@ TEST_CASE("silent server is lost")
     session.Start();
     CHECK(WaitFinal(session).state == SessionState::Lost);
 }
+
+TEST_CASE("a kick stops the frames that follow it")
+{
+    test::TempDir dir;
+    std::atomic<bool> gotGet{false};
+    test::TestServer server([&](test::TestConnection& c) {
+        c.ReadJson();
+        c.SendJson(R"({"type":"kick","reason":"admin"})");
+        c.SendJson(ManifestJson());
+        if (auto msg = c.ReadJson(500)) gotGet = json::parse(*msg)["type"] == "get";
+    });
+    Recorder recorder;
+    Session session(Config(server.Port(), dir.Path()), recorder.Fn());
+    session.Start();
+    CHECK(WaitFinal(session).state == SessionState::Kicked);
+    Sleep(600);
+    CHECK_FALSE(gotGet);
+}
+
+TEST_CASE("a second manifest after ready is ignored")
+{
+    test::TempDir dir;
+    std::atomic<bool> gotGet{false};
+    test::TestServer server([&](test::TestConnection& c) {
+        ServeAll(c, nullptr, nullptr);
+        c.SendJson(json{{"type", "manifest"}, {"files", json::array()}}.dump());
+        while (auto msg = c.ReadJson(500)) {
+            json doc = json::parse(*msg);
+            if (doc["type"] == "get") gotGet = true;
+            if (doc["type"] == "ping") c.SendJson(R"({"type":"pong"})");
+        }
+    });
+    Recorder recorder;
+    Session session(Config(server.Port(), dir.Path()), recorder.Fn());
+    session.Start();
+    REQUIRE(WaitFinal(session).state == SessionState::Ready);
+    session.SendReady();
+    Sleep(400);
+    CHECK(session.Current().state == SessionState::Ready);
+    CHECK(test::ReadFile(dir.Path() / "Neighborhoods" / "N001" / "N001_Neighborhood.package") == kFileA);
+    CHECK_FALSE(gotGet);
+}
+
+TEST_CASE("the connection is closed as soon as the session fails")
+{
+    test::TempDir dir;
+    std::atomic<bool> closed{false};
+    std::atomic<DWORD> closedAfter{0};
+    test::TestServer server([&](test::TestConnection& c) {
+        c.ReadJson();
+        c.SendJson(R"({"type":"welcome"})");
+        c.SendJson(json{{"type", "manifest"}, {"files", json::array({{{"path", "../evil"}, {"size", 1}, {"sha256", std::string(64, '0')}}})}}.dump());
+        DWORD start = GetTickCount();
+        c.ReadJson(3000);
+        closedAfter = GetTickCount() - start;
+        closed = true;
+    });
+    Recorder recorder;
+    Session session(Config(server.Port(), dir.Path()), recorder.Fn());
+    session.Start();
+    CHECK(WaitFinal(session).state == SessionState::SyncFailed);
+    Sleep(1500);
+    CHECK(closed);
+    CHECK(closedAfter.load() < 1000);
+}

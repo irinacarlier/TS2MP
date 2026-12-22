@@ -48,6 +48,7 @@ namespace mod {
         std::unique_ptr<Session> g_session;
         bool g_ended = false;
         bool g_online = false;
+        SessionEvent g_noSession{SessionState::Unreachable};
 
         std::string ClosingText(const SessionEvent& e)
         {
@@ -68,7 +69,6 @@ namespace mod {
             }
         }
 
-        // Game thread, once: the first final state of the session decides what the neighborhood menu shows.
         void End(const SessionEvent& e)
         {
             if (g_ended) return;
@@ -96,7 +96,7 @@ namespace mod {
                 started = true;
                 loading_bar::ShowText(lang::Text("loading.download"));
             }
-            SessionEvent e = g_session ? g_session->Current() : SessionEvent{SessionState::Unreachable};
+            SessionEvent e = g_session ? g_session->Current() : g_noSession;
             if (IsWaiting(e.state)) return false;
             End(e);
             return true;
@@ -164,10 +164,15 @@ namespace mod {
                 });
             });
             g_session->Start();
-        } else {
-            log::Write("handoff: %s, the server will be reported unreachable", StatusName(handoff.status));
+        } else if (handoff.status == HandoffStatus::BadNickname) {
+            g_noSession.state = SessionState::Kicked;
+            g_noSession.kickReason = "nickname";
         }
-        startup_gate::Install(&MayContinue);
+        if (!startup_gate::Install(&MayContinue)) {
+            hood_path::Retarget(g_serverDir / L"Empty");
+            g_session.reset();
+            return Unsupported(true, "startup gate not installed");
+        }
         log::Write("startup_gate: installed");
     }
 

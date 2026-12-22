@@ -71,8 +71,11 @@ namespace ts2mp {
     bool FileReceiver::FinishCurrent()
     {
         const ManifestEntry& entry = items_[index_].second;
+        bool flushed = FlushFileBuffers(static_cast<HANDLE>(file_)) != FALSE;
+        if (!flushed) error_ = LastError("flush") + ": " + entry.path;
         CloseHandle(static_cast<HANDLE>(file_));
         file_ = nullptr;
+        if (!flushed) return false;
         if (sha_->HexDigest() != entry.sha256) {
             error_ = "sha256 mismatch: " + entry.path;
             return false;

@@ -111,6 +111,7 @@ namespace ts2mp {
         std::unique_ptr<FileReceiver> receiver;
         SessionEvent progress{SessionState::Downloading};
         std::vector<CacheEntry> keptCache;
+        bool manifestSeen = false;
 
         auto finishDownload = [&]() {
             std::vector<CacheEntry> cache = keptCache;
@@ -171,6 +172,7 @@ namespace ts2mp {
                 break;
             }
             for (Frame& frame : frames) {
+                if (IsFinal(Current().state)) break;
                 if (frame.kind == kKindData) {
                     if (!receiver) {
                         fail(SessionState::Lost, "unexpected file data");
@@ -204,6 +206,11 @@ namespace ts2mp {
                 } else if (auto* welcome = std::get_if<Welcome>(&*message)) {
                     log::Write("session: welcome from '%s'", welcome->serverName.c_str());
                 } else if (auto* manifest = std::get_if<Manifest>(&*message)) {
+                    if (manifestSeen) {
+                        log::Write("session: second manifest ignored");
+                        continue;
+                    }
+                    manifestSeen = true;
                     onManifest(*manifest);
                 } else if (auto* error = std::get_if<FileError>(&*message)) {
                     fail(SessionState::SyncFailed, "server could not send file " + std::to_string(error->id) + ": " + error->reason);
@@ -216,5 +223,6 @@ namespace ts2mp {
             if (IsFinal(Current().state)) break;
         }
         receiver.reset();
+        if (!stop_) client_->Shutdown();
     }
 }

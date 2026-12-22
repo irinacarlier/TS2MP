@@ -1,6 +1,7 @@
 #include "game/HoodPath.h"
 #include "core/HoodMap.h"
 #include "core/Log.h"
+#include "core/SafePath.h"
 #include "game/StartupGate.h"
 #include <atomic>
 #include <cstring>
@@ -11,7 +12,6 @@
 
 namespace ts2mp::hood_path {
     namespace {
-        // Read by every thread that opens a file; a replaced map is never freed (a reader may still hold it).
         std::atomic<HoodMap*> g_map{nullptr};
         std::wstring g_documents;
         std::atomic<int> g_logged{0};
@@ -27,7 +27,7 @@ namespace ts2mp::hood_path {
         void Trace(const char* op, const std::wstring& to)
         {
             if (g_logged.fetch_add(1) < 20)
-                log::Write("hood_path: %s state %d -> %ls", op, startup_gate::CurrentState(), to.c_str());
+                log::Write("hood_path: %s state %d -> %s", op, startup_gate::CurrentState(), ToUtf8(to).c_str());
         }
 
         struct WideArg {
@@ -46,8 +46,6 @@ namespace ts2mp::hood_path {
             const wchar_t* Or(const wchar_t* original) const { return ok ? mapped.c_str() : original; }
         };
 
-        // A redirected path the ANSI code page cannot hold exactly is replaced by an invalid name, so the call fails
-        // instead of reaching the real folder or a best-fit look-alike.
         struct AnsiArg {
             std::string mapped;
             bool ok = false;
@@ -195,7 +193,7 @@ namespace ts2mp::hood_path {
                 log::Write("hood_path: %s could not be hooked", h.name);
                 return false;
             }
-        log::Write("hood_path: %ls\\EA Games\\*\\Neighborhoods -> %ls", documents, neighborhoodsDir.c_str());
+        log::Write("hood_path: %s\\EA Games\\*\\Neighborhoods -> %s", ToUtf8(documents).c_str(), ToUtf8(neighborhoodsDir).c_str());
         return true;
     }
 
@@ -205,6 +203,6 @@ namespace ts2mp::hood_path {
         std::error_code ec;
         std::filesystem::create_directories(neighborhoodsDir, ec);
         g_map = new HoodMap(g_documents, neighborhoodsDir.wstring());
-        log::Write("hood_path: now -> %ls", neighborhoodsDir.c_str());
+        log::Write("hood_path: now -> %s", ToUtf8(neighborhoodsDir).c_str());
     }
 }

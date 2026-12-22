@@ -6,7 +6,6 @@
 
 namespace ts2mp {
     constexpr uint8_t kKindJson = 1, kKindData = 2;
-    // kMaxJson holds the manifest: about 130 bytes a file.
     constexpr size_t kMaxJson = 4 * 1024 * 1024, kMaxData = 256 * 1024;
 
     struct Frame {
