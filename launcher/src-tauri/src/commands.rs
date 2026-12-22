@@ -137,11 +137,17 @@ pub async fn query_server(host: String) -> Option<ServerInfo> {
 }
 
 /// Error strings are stable keys the front end translates.
+/// Protocol v2 limit on the password sent in `hello`.
+const PASSWORD_MAX: usize = 64;
+
 #[tauri::command]
-pub fn join_server(app: AppHandle, server: String, disabled: Vec<u8>) -> Result<(), String> {
+pub fn join_server(app: AppHandle, server: String, disabled: Vec<u8>, password: String) -> Result<(), String> {
     let s = settings::load(&settings::settings_path());
     if !settings::validate_nickname(&s.nickname) {
         return Err("NicknameInvalid".into());
+    }
+    if password.chars().count() > PASSWORD_MAX {
+        return Err("PasswordTooLong".into());
     }
     let game = resolve_game(&s).map_err(|_| "GameNotFound".to_string())?;
     let disabled = sanitize_disabled(&disabled);
@@ -151,6 +157,7 @@ pub fn join_server(app: AppHandle, server: String, disabled: Vec<u8>) -> Result<
         nickname: s.nickname.trim().to_string(),
         disabled_packs: disabled.clone(),
         launcher_version: env!("CARGO_PKG_VERSION").to_string(),
+        password,
     };
     let mut child = launch::launch(&game.dir, &disabled, &handoff, &SysProbe).map_err(|e| match e {
         launch::LaunchError::Io(_) => "Io".to_string(),

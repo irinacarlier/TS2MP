@@ -23,6 +23,9 @@ pub struct ServerInfo {
     /// Found through the online list rather than on the local network.
     #[serde(default)]
     pub online: bool,
+    /// The server asks for a password before letting a player in.
+    #[serde(default)]
+    pub password: bool,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +39,8 @@ struct Reply {
     game_version: String,
     mod_version: String,
     disabled_packs: Vec<serde_json::Value>,
+    #[serde(default)]
+    password: bool,
 }
 
 const MAX_PACK: u64 = 31;
@@ -61,6 +66,7 @@ pub fn parse_reply(bytes: &[u8], from: SocketAddr, rtt: Duration) -> Option<Serv
             .collect(),
         ping_ms: (rtt.as_secs_f64() * 1000.0).round() as u32,
         online: false,
+        password: r.password,
     })
 }
 
@@ -223,6 +229,13 @@ mod tests {
         assert_eq!(s.mod_version, "1.4.1");
         assert_eq!(s.disabled_packs, vec![1, 4]);
         assert_eq!(s.ping_ms, 42);
+        assert!(!s.password, "an older server without the field is open");
+    }
+
+    #[test]
+    fn parse_reply_reads_password_flag() {
+        let raw = SAMPLE.replace("\"disabled_packs\"", "\"password\":true,\"disabled_packs\"");
+        assert!(parse_reply(raw.as_bytes(), from(), Duration::ZERO).unwrap().password);
     }
 
     #[test]
@@ -311,6 +324,7 @@ mod tests {
             disabled_packs: vec![],
             ping_ms: ping,
             online: false,
+            password: false,
         };
         let out = dedupe(vec![mk("10.243.0.2:7777", "A", 3), mk("10.0.2.10:7777", "A", 1), mk("10.0.2.11:7777", "B", 5)]);
         let addrs: Vec<&str> = out.iter().map(|s| s.addr.as_str()).collect();

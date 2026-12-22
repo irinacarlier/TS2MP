@@ -12,6 +12,7 @@ const server = (over: Partial<ServerInfo> = {}): ServerInfo => ({
   disabled_packs: [],
   ping_ms: 10,
   online: false,
+  password: false,
   ...over,
 });
 const me = { gameVersion: "1.10.7" as string | null, modVersion: "1.4.1" as string | null };

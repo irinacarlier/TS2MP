@@ -96,6 +96,7 @@ mod tests {
             nickname: "abc".into(),
             disabled_packs: vec![],
             launcher_version: "0.1.0".into(),
+            password: String::new(),
         }
     }
 

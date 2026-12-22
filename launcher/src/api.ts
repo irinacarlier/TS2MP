@@ -12,6 +12,8 @@ export interface ServerInfo {
   disabled_packs: number[];
   ping_ms: number;
   online: boolean;
+  /** The server asks for a password. */
+  password: boolean;
 }
 
 export interface Settings {
@@ -21,6 +23,8 @@ export interface Settings {
   favorites: string[];
   no_confirm: string[];
   recent_hosts: string[];
+  /** Remembered server passwords, by server address. */
+  passwords: Record<string, string>;
 }
 
 export interface GameInfo {
@@ -76,8 +80,8 @@ export const discover = () => invoke<ServerInfo[]>("discover");
 /** Rejects with "RegistryUnavailable" when the online list cannot be read. */
 export const discoverOnline = () => invoke<ServerInfo[]>("discover_online");
 export const queryServer = (host: string) => invoke<ServerInfo | null>("query_server", { host });
-export const joinServer = (server: string, disabled: number[]) =>
-  invoke<void>("join_server", { server, disabled });
+export const joinServer = (server: string, disabled: number[], password: string) =>
+  invoke<void>("join_server", { server, disabled, password });
 /** Rejects with "Network" when GitHub cannot be reached. */
 export const checkUpdate = () => invoke<Release | null>("check_update");
 export const installUpdate = (version: string) => invoke<"Done" | "Restarting">("install_update", { version });

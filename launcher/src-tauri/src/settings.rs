@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +14,8 @@ pub struct Settings {
     pub no_confirm: Vec<String>,
     /// Last direct-connect addresses that answered, newest first.
     pub recent_hosts: Vec<String>,
+    /// Remembered server passwords, by server address.
+    pub passwords: BTreeMap<String, String>,
 }
 
 impl Default for Settings {
@@ -24,6 +27,7 @@ impl Default for Settings {
             favorites: Vec::new(),
             no_confirm: Vec::new(),
             recent_hosts: Vec::new(),
+            passwords: BTreeMap::new(),
         }
     }
 }
@@ -104,6 +108,7 @@ mod tests {
             favorites: vec!["a:1".into()],
             no_confirm: vec!["b:2".into()],
             recent_hosts: vec!["c:3".into()],
+            passwords: BTreeMap::from([("d:4".into(), "secret".into())]),
         };
         save(&p, &s).unwrap();
         assert_eq!(load(&p), s);

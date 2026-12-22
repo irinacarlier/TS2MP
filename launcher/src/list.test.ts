@@ -3,7 +3,7 @@ import { arrange, mergeServers } from "./list";
 import type { ServerInfo } from "./api";
 
 const s = (name: string, ping: number, players = 1, over: Partial<ServerInfo> = {}): ServerInfo => ({
-  name, addr: `${name}:7777`, players, max_players: 8, game_version: "1.10.7", mod_version: "1.4.1", disabled_packs: [], ping_ms: ping, online: false, ...over,
+  name, addr: `${name}:7777`, players, max_players: 8, game_version: "1.10.7", mod_version: "1.4.1", disabled_packs: [], ping_ms: ping, online: false, password: false, ...over,
 });
 const me = { gameVersion: "1.10.7", modVersion: "1.4.1" };
 const list = [s("a", 50, 1), s("b", 10, 5), s("c", 30, 3, { mod_version: "0.1.0" })];

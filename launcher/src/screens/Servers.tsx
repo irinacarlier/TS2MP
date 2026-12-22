@@ -3,7 +3,7 @@ import type { Me } from "../compat";
 import type { PackDto, ServerInfo } from "../api";
 import { arrange, type Row, type Sort, type SortKey } from "../list";
 import { t } from "../i18n";
-import { GlobeIcon, InfoIcon, JoinIcon, LockIcon, RefreshIcon, SearchIcon, SortIcon, StarIcon } from "../icons";
+import { GlobeIcon, InfoIcon, KeyIcon, JoinIcon, LockIcon, RefreshIcon, SearchIcon, SortIcon, StarIcon } from "../icons";
 import { PackIcon } from "../components/PackIcon";
 import { packState, type PackState } from "../packState";
 
@@ -214,6 +214,11 @@ function ServerRow(props: {
             {s.online && (
               <span role="img" aria-label={t("servers.online")} title={t("servers.online")} style={{ display: "grid", flex: "none", color: "#6F86A8" }}>
                 <GlobeIcon />
+              </span>
+            )}
+            {s.password && (
+              <span role="img" aria-label={t("servers.password")} title={t("servers.password")} style={{ display: "grid", flex: "none", color: "#6F86A8" }}>
+                <KeyIcon />
               </span>
             )}
           </span>

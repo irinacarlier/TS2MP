@@ -12,6 +12,9 @@ pub struct Handoff {
     pub nickname: String,
     pub disabled_packs: Vec<u8>,
     pub launcher_version: String,
+    /// Server password typed by the player; left out of the file when empty.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password: String,
 }
 
 /// Next to settings.json, outside the install folder that the uninstaller owns.
@@ -39,6 +42,7 @@ mod tests {
             nickname: "Élodie".into(),
             disabled_packs: vec![1, 4],
             launcher_version: "0.1.0".into(),
+            password: String::new(),
         }
     }
 
@@ -68,6 +72,17 @@ mod tests {
         let mut keys: Vec<&str> = value.as_object().unwrap().keys().map(|k| k.as_str()).collect();
         keys.sort();
         assert_eq!(keys, ["disabled_packs", "launcher_version", "nickname", "server", "v"]);
+    }
+
+    #[test]
+    fn handoff_json_carries_password_when_set() {
+        let h = Handoff {
+            password: "un mot # de=passe é".into(),
+            ..sample("a:1")
+        };
+        let value = serde_json::to_value(&h).unwrap();
+        assert_eq!(value["password"], "un mot # de=passe é");
+        assert_eq!(value["v"], 1);
     }
 
     #[test]

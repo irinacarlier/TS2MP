@@ -10,14 +10,16 @@ import { confirmKey, compat } from "./compat";
 import { Servers } from "./screens/Servers";
 import { Settings } from "./screens/Settings";
 import { JoinDialog } from "./components/JoinDialog";
+import { PasswordDialog } from "./components/PasswordDialog";
 import { Notice, type NoticeData } from "./components/Notice";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { rememberHost } from "./recent";
+import { rememberPassword } from "./passwords";
 import logo from "./assets/logo.png";
 import characters from "./assets/characters.png";
 
 type Tab = "servers" | "settings";
-type PendingJoin = { server: ServerInfo; disabled: number[]; packs: PackDto[] };
+type PendingJoin = { server: ServerInfo; disabled: number[]; packs: PackDto[]; password: string };
 
 const errorText = (e: unknown) => {
   const key = typeof e === "string" ? `error.${e}` : "error.unknown";
@@ -36,6 +38,7 @@ export default function App() {
   const [active, setActive] = useState<string | null>(null);
   const [notice, setNotice] = useState<NoticeData | null>(null);
   const [pending, setPending] = useState<PendingJoin | null>(null);
+  const [askPassword, setAskPassword] = useState<Row | null>(null);
   const [release, setRelease] = useState<Release | null>(null);
   const [installing, setInstalling] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -132,11 +135,11 @@ export default function App() {
     updateSettings({ favorites: favs.includes(addr) ? favs.filter((f) => f !== addr) : [...favs, addr] });
   };
 
-  const launch = async (server: ServerInfo, disabled: number[]) => {
+  const launch = async (server: ServerInfo, disabled: number[], password: string) => {
     setNotice(null);
     setActive(server.addr);
     try {
-      await api.joinServer(server.addr, disabled);
+      await api.joinServer(server.addr, disabled, password);
       setGameRunning(true);
       setActive(null);
     } catch (e) {
@@ -145,13 +148,22 @@ export default function App() {
     }
   };
 
-  const join = (row: Row) => {
+  const join = (row: Row, password: string) => {
     const packs = state.packs.filter((p) => p.installed && row.disabled.includes(p.number));
     if (packs.length > 0 && !state.settings.no_confirm.includes(confirmKey(row.server.addr, row.disabled))) {
-      setPending({ server: row.server, disabled: row.disabled, packs });
+      setPending({ server: row.server, disabled: row.disabled, packs, password });
     } else {
-      launch(row.server, row.disabled);
+      launch(row.server, row.disabled, password);
     }
+  };
+
+  const confirmPassword = async (password: string, remember: boolean) => {
+    if (!askPassword) return;
+    const row = askPassword;
+    setAskPassword(null);
+    const passwords = rememberPassword(state.settings.passwords, row.server.addr, password, remember);
+    if (passwords) await updateSettings({ passwords });
+    join(row, password);
   };
 
   const confirmJoin = async (dontAsk: boolean) => {
@@ -159,7 +171,7 @@ export default function App() {
     const p = pending;
     setPending(null);
     if (dontAsk) await updateSettings({ no_confirm: [...state.settings.no_confirm, confirmKey(p.server.addr, p.disabled)] });
-    launch(p.server, p.disabled);
+    launch(p.server, p.disabled, p.password);
   };
 
   const directConnect = async (host: string) => {
@@ -183,8 +195,10 @@ export default function App() {
       setNotice({ kind: "bad", text: t(`blocked.${row.kind}`, { name: s.name, game: s.game_version, mod: s.mod_version, packs }) });
     } else if (gameRunning) {
       setNotice({ kind: "bad", text: t("error.GameAlreadyRunning") });
+    } else if (row.server.password) {
+      setAskPassword(row);
     } else {
-      join(row);
+      join(row, "");
     }
   };
 
@@ -291,6 +305,14 @@ export default function App() {
           )}
         </div>
       </div>
+      {askPassword && (
+        <PasswordDialog
+          serverName={askPassword.server.name}
+          remembered={state.settings.passwords[askPassword.server.addr] ?? null}
+          onCancel={() => setAskPassword(null)}
+          onConfirm={confirmPassword}
+        />
+      )}
       {pending && <JoinDialog serverName={pending.server.name} packs={pending.packs} onCancel={() => setPending(null)} onConfirm={confirmJoin} />}
     </div>
   );
