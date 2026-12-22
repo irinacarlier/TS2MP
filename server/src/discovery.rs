@@ -15,6 +15,7 @@ const MAX_DATAGRAM: usize = 2048;
 const PROTOCOL: i64 = 1;
 const RECEIVE_RETRY: Duration = Duration::from_millis(100);
 const REPLIES_PER_WINDOW: u32 = 5;
+const TOTAL_REPLIES_PER_WINDOW: u32 = 200;
 const WINDOW: Duration = Duration::from_secs(1);
 const TRACKED_ADDRESSES: usize = 4096;
 
@@ -41,6 +42,44 @@ impl ReplyLimit {
             return false;
         }
         *sent += 1;
+        true
+    }
+}
+
+/// Replies sent to all addresses in the current one-second window.
+#[derive(Default)]
+struct TotalLimit {
+    window: Option<(Instant, u32)>,
+}
+
+impl TotalLimit {
+    fn has_room(&mut self, now: Instant) -> bool {
+        let (start, sent) = self.window.get_or_insert((now, 0));
+        if now.saturating_duration_since(*start) >= WINDOW {
+            (*start, *sent) = (now, 0);
+        }
+        *sent < TOTAL_REPLIES_PER_WINDOW
+    }
+
+    fn take(&mut self) {
+        if let Some((_, sent)) = &mut self.window {
+            *sent += 1;
+        }
+    }
+}
+
+#[derive(Default)]
+struct Limits {
+    per_address: ReplyLimit,
+    total: TotalLimit,
+}
+
+impl Limits {
+    fn allow(&mut self, ip: IpAddr, now: Instant) -> bool {
+        if !self.total.has_room(now) || !self.per_address.allow(ip, now) {
+            return false;
+        }
+        self.total.take();
         true
     }
 }
@@ -87,7 +126,7 @@ pub(crate) async fn run(
 ) {
     // Larger than any UDP datagram: Windows reports a truncated one as an error.
     let mut buffer = vec![0; 64 * 1024];
-    let mut limit = ReplyLimit::default();
+    let mut limit = Limits::default();
     loop {
         let received = tokio::select! {
             () = session::stopped(&mut stopping) => break,
@@ -170,6 +209,24 @@ mod tests {
         assert!(!limit.allow(a, at(999)));
         assert!(limit.allow(b, at(999)));
         assert!(limit.allow(a, at(1000)));
+    }
+
+    #[test]
+    fn two_hundred_replies_per_second_in_all() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut limit = Limits::default();
+        for n in 0..200u32 {
+            assert!(limit.allow(IpAddr::from(n.to_be_bytes()), at(u64::from(n))));
+        }
+        let fresh = IpAddr::from([10, 9, 9, 9]);
+        assert!(!limit.allow(fresh, at(500)));
+        assert!(!limit.allow(fresh, at(999)));
+        assert!(limit.allow(fresh, at(1000)));
+        for _ in 0..4 {
+            assert!(limit.allow(fresh, at(1001)));
+        }
+        assert!(!limit.allow(fresh, at(1002)));
     }
 
     #[test]
