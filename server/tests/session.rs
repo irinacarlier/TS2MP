@@ -417,7 +417,7 @@ async fn stop_is_prompt_with_a_stalled_reader() {
     let started = Instant::now();
     s.stop().await;
     assert!(
-        started.elapsed() < Duration::from_millis(2500),
+        started.elapsed() < Duration::from_millis(1900),
         "stopped after {:?}",
         started.elapsed()
     );
