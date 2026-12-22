@@ -34,7 +34,9 @@ pub fn check_hello(h: &Hello, ctx: &CheckContext) -> Result<String, &'static str
     }
     let nickname = h.nickname.trim();
     if !NICKNAME_CHARS.contains(&nickname.chars().count())
-        || nickname.chars().any(|c| c.is_control() || is_bidi_control(c))
+        || nickname
+            .chars()
+            .any(|c| c.is_control() || is_bidi_control(c))
     {
         return Err("nickname");
     }
