@@ -17,8 +17,6 @@ const KEYS: [&str; 8] = [
 ];
 
 pub const TEMPLATE: &str = "\
-# TS2MP server settings: key = value, lines starting with # are comments.
-
 # Name shown to players (1-64 characters).
 name = TS2MP server
 
