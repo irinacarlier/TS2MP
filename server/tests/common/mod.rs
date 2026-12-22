@@ -5,11 +5,13 @@ use std::net::SocketAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream};
+use ts2mp_server::auth::{self, PROOF_PREFIX};
 use ts2mp_server::config;
 use ts2mp_server::identity::{ACCEPTED_MOD_SHA256, ACCEPTED_MOD_VERSION};
 use ts2mp_server::packs::expected_packs;
@@ -63,6 +65,9 @@ pub struct Client {
     packs: Vec<u8>,
     buffer: Vec<u8>,
     pace: Option<Pace>,
+    /// Speak protocol 2: send the key in hello and answer challenges.
+    pub v2: bool,
+    pub key: SigningKey,
 }
 
 struct Pace {
@@ -109,6 +114,8 @@ impl Client {
             packs,
             buffer: vec![0; READ_BUFFER],
             pace: None,
+            v2: false,
+            key: SigningKey::from_bytes(&auth::new_nonce()),
         }
     }
 
@@ -138,7 +145,7 @@ impl Client {
 
     /// The default valid hello (nickname "Bob").
     pub fn default_hello(&self) -> Value {
-        json!({
+        let mut hello = json!({
             "type": "hello",
             "protocol": 1,
             "nickname": "Bob",
@@ -147,7 +154,24 @@ impl Client {
             "game_version": "1.10.7",
             "packs": self.packs,
             "launcher_version": "0.0.2",
-        })
+        });
+        if self.v2 {
+            hello["protocol"] = 2.into();
+            hello["key"] = hex(self.key.verifying_key().as_bytes()).into();
+            hello["password"] = "".into();
+        }
+        hello
+    }
+
+    /// The proof answering the `nonce` of a challenge.
+    pub fn proof(&self, nonce: &str) -> Value {
+        let mut message = PROOF_PREFIX.to_vec();
+        message.extend(
+            (0..nonce.len())
+                .step_by(2)
+                .map(|at| u8::from_str_radix(&nonce[at..at + 2], 16).expect("nonce is hex")),
+        );
+        json!({"type": "proof", "signature": hex(&self.key.sign(&message).to_bytes())})
     }
 
     /// Sends each chunk `every` apart; `false` as soon as the server closed the connection.
@@ -175,10 +199,14 @@ impl Client {
         true
     }
 
-    /// The next frame, or `None` once the server closed the connection.
+    /// The next frame, or `None` once the server closed the connection. A `v2` client answers
+    /// challenges here and does not return them.
     pub async fn next_frame(&mut self) -> Option<Frame> {
         loop {
             if let Some(frame) = self.frames.pop_front() {
+                if self.v2 && self.answer_challenge(&frame).await {
+                    continue;
+                }
                 return Some(frame);
             }
             let max = if self.pace.is_some() {
@@ -205,6 +233,19 @@ impl Client {
                 tokio::time::sleep_until((pace.started + due).into()).await;
             }
         }
+    }
+
+    async fn answer_challenge(&mut self, frame: &Frame) -> bool {
+        let Frame::Json(json) = frame else {
+            return false;
+        };
+        let message: Value = serde_json::from_slice(json).unwrap();
+        if message["type"] != "challenge" {
+            return false;
+        }
+        let proof = self.proof(message["nonce"].as_str().unwrap());
+        self.try_send_raw(&encode_json(&proof)).await;
+        true
     }
 
     /// The next JSON message; panics on a data frame.
@@ -278,10 +319,7 @@ impl Client {
             .iter()
             .zip(data)
             .map(|(entry, bytes)| {
-                let sha: String = Sha256::digest(&bytes)
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect();
+                let sha = hex(&Sha256::digest(&bytes));
                 assert_eq!(entry["sha256"], sha.as_str(), "{}", entry["path"]);
                 (entry["path"].as_str().unwrap().to_string(), bytes)
             })
@@ -320,4 +358,8 @@ impl Client {
             }
         }
     }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

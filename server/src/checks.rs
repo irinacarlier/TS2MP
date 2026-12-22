@@ -70,6 +70,8 @@ mod tests {
             game_version: "1.10.7".into(),
             packs: expected_packs(&[1]).into_iter().map(i64::from).collect(),
             launcher_version: "0.0.2".into(),
+            key: String::new(),
+            password: String::new(),
         }
     }
 

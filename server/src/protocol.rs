@@ -3,6 +3,8 @@ use std::borrow::Cow;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::hood::hex;
+
 pub const MAX_JSON: usize = 4 * 1024 * 1024;
 pub const MAX_JSON_BEFORE_HELLO: usize = 64 * 1024;
 pub const MAX_DATA: usize = 256 * 1024;
@@ -112,6 +114,10 @@ pub struct Hello {
     pub packs: Vec<i64>,
     #[serde(default)]
     pub launcher_version: String,
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub password: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -123,6 +129,7 @@ pub struct GetItem {
 #[derive(Debug)]
 pub enum ClientMessage {
     Hello(Hello),
+    Proof(String),
     Get(Vec<GetItem>),
     Ready,
     Ping,
@@ -142,6 +149,11 @@ struct Get {
     files: Vec<GetItem>,
 }
 
+#[derive(Deserialize)]
+struct Proof {
+    signature: String,
+}
+
 pub fn parse_client(json: &[u8]) -> Result<ClientMessage, ProtocolError> {
     if json.trim_ascii_start().first() != Some(&b'{') {
         return Err(ProtocolError::BadJson);
@@ -154,6 +166,10 @@ pub fn parse_client(json: &[u8]) -> Result<ClientMessage, ProtocolError> {
         "get" => {
             let get: Get = serde_json::from_slice(json).map_err(|_| ProtocolError::BadJson)?;
             ClientMessage::Get(get.files)
+        }
+        "proof" => {
+            let proof: Proof = serde_json::from_slice(json).map_err(|_| ProtocolError::BadJson)?;
+            ClientMessage::Proof(proof.signature)
         }
         "ready" => ClientMessage::Ready,
         "ping" => ClientMessage::Ping,
@@ -168,6 +184,10 @@ pub struct ManifestEntry {
     pub path: String,
     pub size: u64,
     pub sha256: String,
+}
+
+pub fn msg_challenge(nonce: &[u8; 32]) -> Vec<u8> {
+    encode_json(&json!({"type": "challenge", "nonce": hex(nonce)}))
 }
 
 pub fn msg_welcome(name: &str) -> Value {
@@ -323,6 +343,48 @@ mod tests {
             parse_client(g).unwrap(),
             ClientMessage::Get(v) if v[0].id == 3 && v[0].path == "N001/a.package"
         ));
+    }
+
+    #[test]
+    fn hello_v2_fields_parse() {
+        let v2 = br#"{"type":"hello","protocol":2,"nickname":"Bob","mod_version":"0.0.5","mod_sha256":"ab","game_version":"1.10.7","packs":[1],"key":"0f","password":"a b#="}"#;
+        assert!(matches!(
+            parse_client(v2).unwrap(),
+            ClientMessage::Hello(x) if x.key == "0f" && x.password == "a b#="
+        ));
+        let v1 = br#"{"type":"hello","protocol":1,"nickname":"Bob","mod_version":"0.0.3","mod_sha256":"ab","game_version":"1.10.7","packs":[1]}"#;
+        assert!(matches!(
+            parse_client(v1).unwrap(),
+            ClientMessage::Hello(x) if x.key.is_empty() && x.password.is_empty()
+        ));
+    }
+
+    #[test]
+    fn proof_message_parses() {
+        assert!(matches!(
+            parse_client(br#"{"type":"proof","signature":"ab"}"#).unwrap(),
+            ClientMessage::Proof(s) if s == "ab"
+        ));
+        assert!(matches!(
+            parse_client(br#"{"type":"proof"}"#),
+            Err(ProtocolError::BadJson)
+        ));
+    }
+
+    #[test]
+    fn challenge_encodes_64_hex() {
+        let mut nonce = [0; 32];
+        nonce[0] = 0xab;
+        nonce[31] = 0x01;
+        let frames = FrameDecoder::new().feed(&msg_challenge(&nonce)).unwrap();
+        let [Frame::Json(body)] = &frames[..] else {
+            panic!("{frames:?}");
+        };
+        let expected = format!("ab{}01", "00".repeat(30));
+        assert_eq!(
+            serde_json::from_slice::<Value>(body).unwrap(),
+            json!({"type":"challenge","nonce":expected})
+        );
     }
 
     #[test]

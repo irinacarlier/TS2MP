@@ -3,9 +3,12 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{Client, start_server};
-use serde_json::json;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use ts2mp_server::auth;
 use ts2mp_server::packs::expected_packs;
-use ts2mp_server::protocol::Frame;
+use ts2mp_server::protocol::{Frame, FrameDecoder, encode_json, msg_challenge, msg_welcome};
 use ts2mp_server::server::Timeouts;
 
 const MANAGER: (&str, &[u8]) = ("NeighborhoodManager.package", b"m");
@@ -493,5 +496,48 @@ async fn refused_hello_keeps_its_pending_slot_until_closed() {
         }
         assert!(Instant::now() < deadline, "slots still taken after 1 s");
         tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn v2_client_sends_its_key_and_answers_the_challenge() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let mut client = Client::connect(port).await;
+    let (mut server, _) = listener.accept().await.unwrap();
+    client.v2 = true;
+    client.hello("Bob").await;
+
+    let mut decoder = FrameDecoder::new();
+    let hello = read_json(&mut server, &mut decoder).await;
+    assert_eq!(hello["protocol"], 2);
+    assert_eq!(hello["password"], "");
+    let key = auth::parse_key(hello["key"].as_str().unwrap()).unwrap();
+
+    let nonce = auth::new_nonce();
+    server.write_all(&msg_challenge(&nonce)).await.unwrap();
+    server
+        .write_all(&encode_json(&msg_welcome("Home")))
+        .await
+        .unwrap();
+    client.recv_type("welcome").await;
+
+    let proof = read_json(&mut server, &mut decoder).await;
+    assert_eq!(proof["type"], "proof");
+    let signature = proof["signature"].as_str().unwrap();
+    assert!(auth::verify_proof(&key, &nonce, signature));
+}
+
+async fn read_json(stream: &mut TcpStream, decoder: &mut FrameDecoder) -> Value {
+    let mut buffer = [0; 4096];
+    loop {
+        let n = stream.read(&mut buffer).await.unwrap();
+        assert!(n > 0, "closed");
+        if let Some(frame) = decoder.feed(&buffer[..n]).unwrap().pop() {
+            let Frame::Json(json) = frame else {
+                panic!("data frame");
+            };
+            return serde_json::from_slice(&json).unwrap();
+        }
     }
 }

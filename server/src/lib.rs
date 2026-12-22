@@ -1,4 +1,5 @@
 pub mod announce;
+pub mod auth;
 pub mod checks;
 pub mod config;
 pub mod console;

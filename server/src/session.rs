@@ -263,6 +263,7 @@ async fn read_loop(
         let queued = match parse_client(&json) {
             Err(_) => return End::close("invalid message"),
             Ok(ClientMessage::Hello(_)) => return End::close("second hello"),
+            Ok(ClientMessage::Proof(_)) => return End::close("unexpected proof"),
             Ok(ClientMessage::Bye) => return End::close("bye"),
             Ok(ClientMessage::Get(items)) => out.send(Outgoing::Files(items)).await,
             Ok(ClientMessage::Ping) => out.send(Outgoing::Json(msg_pong())).await,
