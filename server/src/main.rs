@@ -148,11 +148,11 @@ fn program_dir() -> Result<PathBuf, String> {
 }
 
 fn warn(text: &str) {
-    log::line(&format!("Warning: {text}"));
+    log::at(log::Level::Warn, text);
 }
 
 fn fail(error: &str) -> ExitCode {
-    log::line(error);
+    log::at(log::Level::Error, error);
     log::flush();
     wait_for_enter();
     ExitCode::FAILURE

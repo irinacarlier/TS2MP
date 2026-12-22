@@ -136,7 +136,10 @@ pub(crate) async fn run(
             pending = None;
             reader.decoder.set_max_json(MAX_JSON);
             let name = who.insert(format!("{addr} {}", sanitize_for_log(&nickname)));
-            log::line(&format!("{name} [{fingerprint}] connected"));
+            log::at(
+                log::Level::Join,
+                &format!("{name} [{fingerprint}] connected"),
+            );
             let (out_tx, out_rx) = mpsc::channel(QUEUE);
             let activity = Activity::new();
             let mut writer = Writer {
@@ -171,14 +174,25 @@ pub(crate) async fn run(
         End::Kick { reason, detail, .. } if detail.is_empty() => format!("kicked ({reason})"),
         End::Kick { reason, detail, .. } => format!("kicked ({reason}: {detail})"),
     };
+    let level = match &end {
+        End::Close(_) if who.is_some() => log::Level::Leave,
+        End::Close(_) => log::Level::Info,
+        End::Kick { reason, .. } if reason == "banned" => log::Level::Ban,
+        End::Kick { reason, .. } if reason == SHUTDOWN => log::Level::Leave,
+        End::Kick { .. } => log::Level::Kick,
+    };
     match &who {
-        Some(who) => log::line(&format!("{who} {outcome}")),
+        Some(who) => log::at(level, &format!("{who} {outcome}")),
         None => {
             let mut throttle = shared
                 .unadmitted_log
                 .lock()
                 .expect("unadmitted log lock poisoned");
-            log::throttled(&mut throttle, &format!("{addr} connected, then {outcome}"));
+            log::throttled(
+                &mut throttle,
+                level,
+                &format!("{addr} connected, then {outcome}"),
+            );
         }
     }
     if let End::Kick { reason, text, .. } = &end {

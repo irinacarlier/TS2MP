@@ -282,6 +282,7 @@ async fn accept_loop(
                         drop(stream);
                         log::throttled(
                             &mut refused_log,
+                            log::Level::Warn,
                             &format!("{addr} refused: too many connections waiting for their hello or closing"),
                         );
                         continue;
@@ -296,7 +297,7 @@ async fn accept_loop(
                     sessions.spawn(session);
                 }
                 Err(e) => {
-                    log::throttled(&mut accept_error_log, &format!("cannot accept a connection: {e}"));
+                    log::throttled(&mut accept_error_log, log::Level::Error, &format!("cannot accept a connection: {e}"));
                     tokio::time::sleep(ACCEPT_RETRY).await;
                 }
             },
