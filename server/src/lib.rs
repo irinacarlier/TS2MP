@@ -1,5 +1,6 @@
 pub mod announce;
 pub mod auth;
+pub mod bans;
 pub mod checks;
 pub mod config;
 pub mod console;

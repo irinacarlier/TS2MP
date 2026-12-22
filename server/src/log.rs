@@ -237,7 +237,7 @@ impl Throttle {
     }
 }
 
-fn timestamp(unix_secs: u64) -> String {
+pub(crate) fn timestamp(unix_secs: u64) -> String {
     let (days, secs) = (unix_secs / 86_400, unix_secs % 86_400);
     let z = days + 719_468;
     let (era, doe) = (z / 146_097, z % 146_097);
