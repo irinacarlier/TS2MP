@@ -168,3 +168,30 @@ async fn stalled_reader_closed() {
     }
     socket.expect_closed().await;
 }
+
+#[tokio::test]
+async fn messages_do_not_keep_a_stalled_reader() {
+    let big = pattern(64 * 1024 * 1024);
+    let (s, _d) = start_server(&[("N001/big.package", &big)], "", SHORT).await;
+    let mut c = Client::connect(s.tcp_port()).await;
+    c.hello("Bob").await;
+    c.recv_type("welcome").await;
+    c.recv_type("manifest").await;
+    c.send(&json!({"type": "get", "files": [{"id": 1, "path": "N001/big.package"}]}))
+        .await;
+    let started = Instant::now();
+    let unknown = encode_json(&json!({"type": "x"}));
+    while s.players().count() != 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "still connected after 4 s"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let _ = c.try_send_raw(&unknown).await;
+    }
+    assert!(
+        started.elapsed() >= Duration::from_millis(900),
+        "closed after {:?}",
+        started.elapsed()
+    );
+}

@@ -376,3 +376,50 @@ async fn fifth_connection_without_hello_from_one_address_is_closed() {
     first.recv_type("welcome").await;
     welcomed(s.tcp_port(), "Bob").await;
 }
+
+async fn stalled_downloader(port: u16) -> common::RawSocket {
+    let mut c = welcomed(port, "Bob").await;
+    c.recv_type("manifest").await;
+    c.send(&json!({"type": "get", "files": [{"id": 1, "path": "N001/big.package"}]}))
+        .await;
+    assert!(matches!(
+        c.next_frame().await,
+        Some(Frame::Data { id: 1, .. })
+    ));
+    let socket = c.stop_reading();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    socket
+}
+
+#[tokio::test]
+async fn admin_kick_frees_the_slot_of_a_stalled_reader() {
+    let big = vec![1u8; 64 * 1024 * 1024];
+    let (s, _d) = start_server(&[("N001/big.package", &big)], "", Timeouts::default()).await;
+    let socket = stalled_downloader(s.tcp_port()).await;
+    assert!(s.players().kick("Bob", None));
+    let started = Instant::now();
+    while s.players().count() != 0 {
+        assert!(
+            started.elapsed() < Duration::from_millis(1500),
+            "still connected after 1.5 s"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    socket.expect_closed().await;
+}
+
+#[tokio::test]
+async fn stop_is_prompt_with_a_stalled_reader() {
+    let big = vec![1u8; 64 * 1024 * 1024];
+    let (s, _d) = start_server(&[("N001/big.package", &big)], "", Timeouts::default()).await;
+    let players = s.players();
+    let _socket = stalled_downloader(s.tcp_port()).await;
+    let started = Instant::now();
+    s.stop().await;
+    assert!(
+        started.elapsed() < Duration::from_millis(1600),
+        "stopped after {:?}",
+        started.elapsed()
+    );
+    assert_eq!(players.count(), 0);
+}

@@ -120,6 +120,11 @@ impl Client {
         self.stream.write_all(bytes).await.unwrap();
     }
 
+    /// `false` once the server closed the connection.
+    pub async fn try_send_raw(&mut self, bytes: &[u8]) -> bool {
+        self.stream.write_all(bytes).await.is_ok()
+    }
+
     pub async fn hello(&mut self, nickname: &str) {
         self.hello_with(|h| h["nickname"] = nickname.into()).await;
     }

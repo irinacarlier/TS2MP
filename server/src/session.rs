@@ -101,6 +101,7 @@ pub(crate) async fn run(
     let mut who = addr.to_string();
     let admitted = admit(&mut reader, addr, &shared, &mut stopping, control_tx).await;
     drop(pending);
+    let mut unsent = Vec::new();
     let end = match admitted {
         Err(end) => end,
         Ok((id, nickname)) => {
@@ -113,13 +114,16 @@ pub(crate) async fn run(
             let (out_tx, out_rx) = mpsc::channel(QUEUE);
             let activity = Activity::new();
             let mut writer = Writer {
-                half: &mut write,
+                sink: Sink {
+                    half: &mut write,
+                    control,
+                    stopping,
+                    activity: &activity,
+                    unsent: Vec::new(),
+                },
                 shared: &shared,
                 id,
                 who: &who,
-                control,
-                stopping,
-                activity: &activity,
                 buffer: vec![0; DATA_HEADER + MAX_DATA],
             };
             let end = tokio::select! {
@@ -127,6 +131,7 @@ pub(crate) async fn run(
                 end = writer.run(out_rx) => end,
                 end = watchdog(&activity, shared.timeouts.silence) => end,
             };
+            unsent = std::mem::take(&mut writer.sink.unsent);
             drop(admission);
             end
         }
@@ -144,7 +149,7 @@ pub(crate) async fn run(
                 format!(": {detail}")
             };
             log::line(&format!("{who} kicked ({reason}{detail})"));
-            kick_and_close(&mut write, &mut reader, &reason, text.as_deref()).await;
+            kick_and_close(&mut write, &mut reader, &unsent, &reason, text.as_deref()).await;
         }
     }
 }
@@ -248,10 +253,13 @@ async fn read_loop(
     }
 }
 
-/// When the last frame was received or the last write was taken by the system, whichever is later.
+/// When the last frame was received or the last write was taken by the system, whichever is
+/// later, and how long the bytes being sent have waited for the system to take any.
 struct Activity {
     since: Instant,
     last_ms: AtomicU64,
+    /// 0 while nothing is being sent, else 1 + the time of the send start or last progress.
+    send_mark: AtomicU64,
 }
 
 impl Activity {
@@ -259,23 +267,49 @@ impl Activity {
         Self {
             since: Instant::now(),
             last_ms: AtomicU64::new(0),
+            send_mark: AtomicU64::new(0),
         }
     }
 
+    fn now_ms(&self) -> u64 {
+        self.since.elapsed().as_millis() as u64
+    }
+
     fn touch(&self) {
-        self.last_ms
-            .fetch_max(self.since.elapsed().as_millis() as u64, Ordering::Relaxed);
+        self.last_ms.fetch_max(self.now_ms(), Ordering::Relaxed);
+    }
+
+    fn start_send(&self) {
+        self.send_mark.store(self.now_ms() + 1, Ordering::Relaxed);
+    }
+
+    fn sent(&self) {
+        self.touch();
+        self.start_send();
+    }
+
+    fn end_send(&self) {
+        self.send_mark.store(0, Ordering::Relaxed);
     }
 
     fn idle(&self) -> Duration {
-        self.since
-            .elapsed()
-            .saturating_sub(Duration::from_millis(self.last_ms.load(Ordering::Relaxed)))
+        Duration::from_millis(
+            self.now_ms()
+                .saturating_sub(self.last_ms.load(Ordering::Relaxed)),
+        )
+    }
+
+    fn send_stalled(&self) -> Duration {
+        match self.send_mark.load(Ordering::Relaxed) {
+            0 => Duration::ZERO,
+            mark => Duration::from_millis(self.now_ms().saturating_sub(mark - 1)),
+        }
     }
 }
 
 // DLL 0.0.3 sends nothing while it receives data continuously (it pings only after 100 ms without
-// data), so a connection is dead only when nothing was received and no write completed for `silence`.
+// data), so an idle connection is dead only when nothing was received and no write completed for
+// `silence`. A send the system takes nothing of for `silence` ends it whatever is received.
 async fn watchdog(activity: &Activity, silence: Duration) -> End {
     let every = LIVENESS_EVERY
         .min(silence / 4)
@@ -284,6 +318,10 @@ async fn watchdog(activity: &Activity, silence: Duration) -> End {
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
+        let stalled = activity.send_stalled();
+        if stalled > silence {
+            return End::close(format!("send stalled for {:.1} s", stalled.as_secs_f64()));
+        }
         let idle = activity.idle();
         if idle > silence {
             return End::close(format!("silent for {:.1} s", idle.as_secs_f64()));
@@ -294,12 +332,16 @@ async fn watchdog(activity: &Activity, silence: Duration) -> End {
 async fn kick_and_close(
     write: &mut OwnedWriteHalf,
     reader: &mut Reader,
+    unsent: &[u8],
     reason: &str,
     text: Option<&str>,
 ) {
     let frame = encode_json(&msg_kick(reason, text));
     let _ = tokio::time::timeout(LINGER, async {
-        if write.write_all(&frame).await.is_err() || write.shutdown().await.is_err() {
+        if write.write_all(unsent).await.is_err()
+            || write.write_all(&frame).await.is_err()
+            || write.shutdown().await.is_err()
+        {
             return;
         }
         while reader
@@ -351,45 +393,55 @@ impl Reader {
 }
 
 struct Writer<'a> {
-    half: &'a mut OwnedWriteHalf,
+    sink: Sink<'a>,
     shared: &'a Arc<Shared>,
     id: PlayerId,
     who: &'a str,
-    control: mpsc::UnboundedReceiver<Control>,
-    stopping: watch::Receiver<bool>,
-    activity: &'a Activity,
     /// A data frame header followed by its file bytes.
     buffer: Vec<u8>,
 }
 
-impl Writer<'_> {
-    async fn run(&mut self, out: mpsc::Receiver<Outgoing>) -> End {
-        match self.serve(out).await {
-            Err(end) => end,
-        }
-    }
+/// Writes to the socket until a kick or the server stop interrupts it.
+struct Sink<'a> {
+    half: &'a mut OwnedWriteHalf,
+    control: mpsc::UnboundedReceiver<Control>,
+    stopping: watch::Receiver<bool>,
+    activity: &'a Activity,
+    /// The rest of the frame a kick interrupted.
+    unsent: Vec<u8>,
+}
 
-    async fn serve(&mut self, mut out: mpsc::Receiver<Outgoing>) -> Result<Infallible, End> {
-        self.json(&msg_welcome(&self.shared.server_name)).await?;
-        self.check_kick()?;
-        self.json(&msg_manifest(self.shared.hood.manifest()))
-            .await?;
-        loop {
-            let item = tokio::select! {
-                biased;
-                control = self.control.recv() => match control {
-                    Some(Control::Kick { reason, text }) => return Err(admin_kick(reason, text)),
-                    None => return Err(End::close("player removed")),
-                },
-                () = stopped(&mut self.stopping) => return Err(shutdown_kick()),
-                item = out.recv() => item,
-            };
-            match item {
-                Some(Outgoing::Json(message)) => self.json(&message).await?,
-                Some(Outgoing::Files(items)) => self.send_files(&items).await?,
-                None => return Err(End::close("reader stopped")),
+impl Sink<'_> {
+    async fn write(&mut self, mut bytes: &[u8]) -> Result<(), End> {
+        self.activity.start_send();
+        let result = loop {
+            if bytes.is_empty() {
+                break Ok(());
             }
-        }
+            let piece = &bytes[..bytes.len().min(WRITE_PIECE)];
+            let written = tokio::select! {
+                biased;
+                control = self.control.recv() => {
+                    self.unsent = bytes.to_vec();
+                    break Err(control_end(control));
+                }
+                () = stopped(&mut self.stopping) => {
+                    self.unsent = bytes.to_vec();
+                    break Err(shutdown_kick());
+                }
+                written = self.half.write(piece) => written,
+            };
+            match written {
+                Ok(0) => break Err(End::close("send failed: write zero")),
+                Ok(n) => {
+                    bytes = &bytes[n..];
+                    self.activity.sent();
+                }
+                Err(e) => break Err(End::close(format!("send failed: {e}"))),
+            }
+        };
+        self.activity.end_send();
+        result
     }
 
     fn check_kick(&mut self) -> Result<(), End> {
@@ -401,13 +453,44 @@ impl Writer<'_> {
         }
         Ok(())
     }
+}
 
-    async fn json(&mut self, message: &Value) -> Result<(), End> {
-        self.write(&encode_json(message)).await
+fn control_end(control: Option<Control>) -> End {
+    match control {
+        Some(Control::Kick { reason, text }) => admin_kick(reason, text),
+        None => End::close("player removed"),
+    }
+}
+
+impl Writer<'_> {
+    async fn run(&mut self, out: mpsc::Receiver<Outgoing>) -> End {
+        match self.serve(out).await {
+            Err(end) => end,
+        }
     }
 
-    async fn write(&mut self, bytes: &[u8]) -> Result<(), End> {
-        write_all(self.half, self.activity, bytes).await
+    async fn serve(&mut self, mut out: mpsc::Receiver<Outgoing>) -> Result<Infallible, End> {
+        self.json(&msg_welcome(&self.shared.server_name)).await?;
+        self.sink.check_kick()?;
+        self.json(&msg_manifest(self.shared.hood.manifest()))
+            .await?;
+        loop {
+            let item = tokio::select! {
+                biased;
+                control = self.sink.control.recv() => return Err(control_end(control)),
+                () = stopped(&mut self.sink.stopping) => return Err(shutdown_kick()),
+                item = out.recv() => item,
+            };
+            match item {
+                Some(Outgoing::Json(message)) => self.json(&message).await?,
+                Some(Outgoing::Files(items)) => self.send_files(&items).await?,
+                None => return Err(End::close("reader stopped")),
+            }
+        }
+    }
+
+    async fn json(&mut self, message: &Value) -> Result<(), End> {
+        self.sink.write(&encode_json(message)).await
     }
 
     /// Files in the order asked; the first file that cannot be sent ends the batch.
@@ -424,7 +507,7 @@ impl Writer<'_> {
             .players
             .set_state(self.id, PlayerState::Downloading { sent, total });
         for item in items {
-            self.check_kick()?;
+            self.sink.check_kick()?;
             let shared = Arc::clone(self.shared);
             let path = item.path.clone();
             let opened = tokio::task::spawn_blocking(move || {
@@ -440,14 +523,14 @@ impl Writer<'_> {
             let mut file = tokio::fs::File::from_std(file);
             let mut left = size;
             while left > 0 {
-                self.check_kick()?;
+                self.sink.check_kick()?;
                 let len = left.min(MAX_DATA as u64) as usize;
                 let frame = &mut self.buffer[..DATA_HEADER + len];
                 if file.read_exact(&mut frame[DATA_HEADER..]).await.is_err() {
                     return self.file_error(item, "changed").await;
                 }
                 frame[..DATA_HEADER].copy_from_slice(&encode_data_header(item.id, len));
-                write_all(self.half, self.activity, frame).await?;
+                self.sink.write(frame).await?;
                 left -= len as u64;
                 sent += len as u64;
                 if reported.elapsed() >= PROGRESS_EVERY {
@@ -481,23 +564,6 @@ impl Writer<'_> {
         }
         self.json(&msg_file_error(item.id, reason)).await
     }
-}
-
-async fn write_all(
-    half: &mut OwnedWriteHalf,
-    activity: &Activity,
-    mut bytes: &[u8],
-) -> Result<(), End> {
-    while !bytes.is_empty() {
-        let written = match half.write(&bytes[..bytes.len().min(WRITE_PIECE)]).await {
-            Ok(0) => Err(std::io::Error::from(std::io::ErrorKind::WriteZero)),
-            written => written,
-        };
-        let n = written.map_err(|e| End::close(format!("send failed: {e}")))?;
-        bytes = &bytes[n..];
-        activity.touch();
-    }
-    Ok(())
 }
 
 fn admin_kick(reason: String, text: Option<String>) -> End {
