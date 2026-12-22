@@ -57,3 +57,11 @@ describe("mergeServers with default names", () => {
     expect(mergeServers([def("192.168.1.10:7777", 2)], [def("203.0.113.4:7777", 2, true)], [def("203.0.113.4:7777", 2)]).map((x) => x.addr)).toEqual(["192.168.1.10:7777"]);
   });
 });
+
+describe("mergeServers with a private LAN server", () => {
+  it("a LAN server whose players differ hides no public server", () => {
+    const def = (addr: string, players: number, online = false) => s("TS2MP server", 10, players, { addr, online });
+    const out = mergeServers([def("192.168.1.10:7777", 1)], [def("203.0.113.4:7777", 2, true), def("198.51.100.7:7777", 5, true)], []);
+    expect(out.map((x) => x.addr)).toEqual(["192.168.1.10:7777", "203.0.113.4:7777", "198.51.100.7:7777"]);
+  });
+});

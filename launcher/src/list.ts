@@ -36,14 +36,13 @@ const sameLiveData = (a: ServerInfo, b: ServerInfo) =>
   a.players === b.players && a.max_players === b.max_players && a.disabled_packs.join() === b.disabled_packs.join();
 
 /** One row per address: LAN first, then internet, then favorites. The host's own server, seen on the LAN and again
- *  by its public address, shows once, as LAN. Each LAN server hides at most one public address, preferring the
- *  entry whose live data also match, so other servers that kept the default name still show. */
+ *  by its public address, shows once, as LAN. Each LAN server hides at most one public address, and only one whose
+ *  players and packs also match, so other servers that kept the default name still show. */
 export function mergeServers(lan: ServerInfo[], online: ServerInfo[], favorites: ServerInfo[]): ServerInfo[] {
   const remote = [...online, ...favorites].filter((r) => !lan.some((l) => l.addr === r.addr));
   const hidden = new Set<string>();
   for (const l of lan) {
-    const candidates = remote.filter((r) => !hidden.has(r.addr) && sameServer(l, r));
-    const twin = candidates.find((r) => sameLiveData(l, r)) ?? candidates[0];
+    const twin = remote.find((r) => !hidden.has(r.addr) && sameServer(l, r) && sameLiveData(l, r));
     if (twin) hidden.add(twin.addr);
   }
   const byAddr = new Map<string, ServerInfo>();
