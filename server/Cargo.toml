@@ -29,7 +29,6 @@ libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"
-ed25519-dalek = { version = "2", default-features = false, features = ["rand_core"] }
 
 [profile.release]
 codegen-units = 1

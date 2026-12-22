@@ -173,8 +173,14 @@ impl Console {
         if let Some(ip) = ip {
             reply.push_str(&format!(" with IP {ip}"));
         }
-        if self.players.kick_key(&key, "banned", text) {
+        if self.players.kick_key(&key, "banned", text.clone()) {
             reply.push_str(", kicked");
+        }
+        if let Some(ip) = ip {
+            let others = self.players.kick_ip(ip, &key, "banned", text);
+            if others > 0 {
+                reply.push_str(&format!(", {others} more on this IP kicked"));
+            }
         }
         reply.push('.');
         if let Err(error) = saved {
@@ -577,6 +583,63 @@ mod tests {
         assert_eq!(ban.key, Some(key_hex(2)));
         assert_eq!(ban.ip, Some(IpAddr::from([10, 0, 0, 7])));
         assert_eq!(ban.reason, "spam");
+    }
+
+    #[test]
+    fn ban_ip_kicks_everyone_else_on_the_address() {
+        let (console, _dir) = console();
+        let (_, mut bob) = join(&console, "Bob", 2, 7);
+        let (_, mut carol) = join(&console, "Carol", 3, 7);
+        let (_, mut dan) = join(&console, "Dan", 4, 8);
+        assert_eq!(
+            run(&console, "ban-ip Bob spam"),
+            format!(
+                "Bob [{}] banned with IP 10.0.0.7, kicked, 1 more on this IP kicked.",
+                fp(2)
+            )
+        );
+        let banned = Control::Kick {
+            reason: "banned".into(),
+            text: Some("spam".into()),
+        };
+        assert_eq!(bob.try_recv().unwrap(), banned);
+        assert!(bob.try_recv().is_err());
+        assert_eq!(carol.try_recv().unwrap(), banned);
+        assert!(dan.try_recv().is_err());
+    }
+
+    #[test]
+    fn ban_leaves_others_on_the_address() {
+        let (console, _dir) = console();
+        join(&console, "Bob", 2, 7);
+        let (_, mut carol) = join(&console, "Carol", 3, 7);
+        run(&console, "ban Bob");
+        assert!(carol.try_recv().is_err());
+    }
+
+    #[test]
+    fn ban_ip_after_ban_upgrades_the_entry() {
+        let (console, dir) = console();
+        join(&console, "Bob", 2, 7);
+        run(&console, "ban Bob griefing");
+        assert_eq!(
+            run(&console, "ban-ip Bob"),
+            format!("Bob [{}] banned with IP 10.0.0.7, kicked.", fp(2))
+        );
+        let expected = [Ban {
+            key: Some(key_hex(2)),
+            ip: Some(IpAddr::from([10, 0, 0, 7])),
+            nickname: "Bob".into(),
+            reason: "griefing".into(),
+            date: today(),
+        }];
+        assert_eq!(bans_of(&console), expected);
+        let saved = Bans::load(&dir.path().join("bans.json")).unwrap();
+        assert_eq!(saved.list(), expected);
+        assert_eq!(
+            run(&console, "ban Bob"),
+            format!("Bob [{}] is already banned.", fp(2))
+        );
     }
 
     #[test]

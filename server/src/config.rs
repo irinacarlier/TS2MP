@@ -179,7 +179,9 @@ fn read_settings<'a>(text: &'a str, warnings: &mut Vec<String>) -> Result<Settin
             .ok_or_else(|| format!("line {number}: expected key = value"))?;
         let key = key.trim();
         if !KEYS.contains(&key) {
-            warnings.push(format!("line {number}: unknown key {key}"));
+            // A mistyped `password` line carries the secret after the first word.
+            let word = key.split_whitespace().next().unwrap_or_default();
+            warnings.push(format!("line {number}: unknown key {word}"));
         } else if settings.insert(key, (number, value.trim())).is_some() {
             warnings.push(format!("line {number}: {key} is set twice, using this one"));
         }
@@ -371,6 +373,16 @@ mod tests {
                 "disabled_packs: ignoring 17, 9 (always on or not a pack)"
             ]
         );
+    }
+
+    #[test]
+    fn unknown_key_warning_never_echoes_past_the_first_word() {
+        let (_, w) = parse(
+            "game_version = 1.10.7\npassword ab=cd\n= x\n",
+            Path::new("."),
+        )
+        .unwrap();
+        assert_eq!(w, ["line 2: unknown key password", "line 3: unknown key "]);
     }
 
     #[test]

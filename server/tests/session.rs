@@ -2,7 +2,7 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{Client, start_server, start_server_in};
+use common::{Client, READ_TIMEOUT, start_server, start_server_in};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -535,7 +535,10 @@ async fn v2_client_sends_its_key_and_answers_the_challenge() {
 async fn read_json(stream: &mut TcpStream, decoder: &mut FrameDecoder) -> Value {
     let mut buffer = [0; 4096];
     loop {
-        let n = stream.read(&mut buffer).await.unwrap();
+        let n = tokio::time::timeout(READ_TIMEOUT, stream.read(&mut buffer))
+            .await
+            .expect("peer sent nothing for 5 s")
+            .unwrap();
         assert!(n > 0, "closed");
         if let Some(frame) = decoder.feed(&buffer[..n]).unwrap().pop() {
             let Frame::Json(json) = frame else {

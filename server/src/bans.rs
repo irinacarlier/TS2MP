@@ -58,9 +58,22 @@ impl Bans {
             .or_else(|| self.list.iter().find(|ban| ban.ip == Some(ip)))
     }
 
-    /// The ban holds until the server stops even when the file cannot be written.
+    /// A ban with an address completes the ban on the same key that has none. The ban holds until
+    /// the server stops even when the file cannot be written.
     pub fn add(&mut self, ban: Ban) -> Result<(), String> {
-        self.list.push(ban);
+        let key_only = self
+            .list
+            .iter_mut()
+            .find(|old| old.ip.is_none() && old.key.is_some() && old.key == ban.key);
+        match key_only {
+            Some(old) if ban.ip.is_some() => {
+                old.ip = ban.ip;
+                if !ban.reason.is_empty() {
+                    old.reason = ban.reason;
+                }
+            }
+            _ => self.list.push(ban),
+        }
         self.write()
     }
 
@@ -102,8 +115,11 @@ fn parse(text: &str) -> Result<Vec<Ban>, String> {
     if file.v != VERSION {
         return Err(format!("unsupported version {}", file.v));
     }
-    // A key that does not parse would never match anyone.
+    // A ban without key and address, or with a key that does not parse, would never match anyone.
     for (number, ban) in (1..).zip(&file.bans) {
+        if ban.key.is_none() && ban.ip.is_none() {
+            return Err(format!("ban {number}: needs a key or an ip"));
+        }
         if ban
             .key
             .as_deref()
@@ -246,6 +262,8 @@ mod tests {
             r#"{"v":1}"#,
             r#"{"v":1,"bans":[{"kye":"00","nickname":"a","reason":"","date":""}]}"#,
             shouted.as_str(),
+            r#"{"v":1,"bans":[{"nickname":"a","reason":"","date":""}]}"#,
+            r#"{"v":1,"bans":[{"key":null,"ip":null,"nickname":"a","reason":"","date":""}]}"#,
         ] {
             fs::write(&path, text).unwrap();
             let error = Bans::load(&path).err().expect(text);

@@ -6,7 +6,9 @@ use std::time::Instant;
 use ts2mp_server::announce::{self, Announcer, Registry};
 use ts2mp_server::bans::Bans;
 use ts2mp_server::console::Console;
-use ts2mp_server::identity::{ACCEPTED_MOD_VERSION, SERVER_VERSION};
+use ts2mp_server::identity::{
+    ACCEPTED_MOD_SHA256, ACCEPTED_MOD_VERSION, PLACEHOLDER_SHA256, SERVER_VERSION,
+};
 use ts2mp_server::server::{Server, ServerOptions, Timeouts};
 use ts2mp_server::{config, console, discovery, log};
 
@@ -46,6 +48,11 @@ async fn run(dir: &Path) -> Result<(), String> {
         );
     };
     config_warnings.iter().for_each(|w| warn(w));
+    if lacks_release_checksum(ACCEPTED_MOD_SHA256, config.dev_mode) {
+        return Err(
+            "this build has no release mod checksum; set dev_mode = true for testing".into(),
+        );
+    }
     let bans = Bans::load(&dir.join("bans.json"))?;
 
     let (port, max_players, dev_mode, announce) = (
@@ -103,6 +110,10 @@ async fn run(dir: &Path) -> Result<(), String> {
         None => server.stop().await,
     }
     Ok(())
+}
+
+fn lacks_release_checksum(sha256: &str, dev_mode: bool) -> bool {
+    !dev_mode && sha256 == PLACEHOLDER_SHA256
 }
 
 fn start_announcing() -> Option<Announcer> {
@@ -199,5 +210,19 @@ async fn interrupted() {
 async fn ctrl_c() {
     if tokio::signal::ctrl_c().await.is_err() {
         std::future::pending::<()>().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_placeholder_checksum_needs_dev_mode() {
+        let release = "1f".repeat(32);
+        assert!(lacks_release_checksum(PLACEHOLDER_SHA256, false));
+        assert!(!lacks_release_checksum(PLACEHOLDER_SHA256, true));
+        assert!(!lacks_release_checksum(&release, false));
+        assert!(!lacks_release_checksum(&release, true));
     }
 }

@@ -151,6 +151,22 @@ impl Players {
         found.is_some()
     }
 
+    /// Kicks every player on `ip` but the one with `except_key`, and returns how many.
+    pub fn kick_ip(
+        &self,
+        ip: IpAddr,
+        except_key: &str,
+        reason: &str,
+        text: Option<String>,
+    ) -> usize {
+        let roster = self.roster();
+        let others = roster
+            .players
+            .iter()
+            .filter(|p| p.info.ip == ip && p.info.key != except_key);
+        others.inspect(|p| p.kick(reason, text.clone())).count()
+    }
+
     pub fn kick_all(&self, reason: &str) {
         for player in &self.roster().players {
             player.kick(reason, None);

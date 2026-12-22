@@ -19,7 +19,7 @@ use ts2mp_server::packs::expected_packs;
 use ts2mp_server::protocol::{Frame, FrameDecoder, encode_json};
 use ts2mp_server::server::{Server, ServerOptions, Timeouts};
 
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+pub const READ_TIMEOUT: Duration = Duration::from_secs(5);
 const RECV_BUFFER: u32 = 64 * 1024;
 const READ_BUFFER: usize = 64 * 1024;
 const PACED_READ: usize = 16 * 1024;
